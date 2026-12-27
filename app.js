@@ -40,6 +40,20 @@ function renew() {
   return true;
 }
 
+/** Coming back from Google, Chrome on Android can lay the page out as wide as a desktop page, with everything tiny. */
+function fitWidth() {
+  const wide = () => matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 620 && innerWidth > Math.max(screen.width, 320) * 1.3;
+  if (!wide()) { sessionStorage.removeItem('sm.wide'); return; }
+  const old = document.querySelector('meta[name=viewport]'), fresh = old.cloneNode();
+  old.remove();
+  document.head.append(fresh); // read again, this is usually enough
+  setTimeout(() => {
+    if (!wide() || sessionStorage.getItem('sm.wide')) return;
+    sessionStorage.setItem('sm.wide', '1'); // once: with "desktop site" chosen in the browser it stays wide
+    location.reload();
+  }, 400);
+}
+
 let said = null; // what to tell once the page is up
 function comeBack() {
   const h = new URLSearchParams(location.hash.slice(1));
@@ -186,7 +200,7 @@ function today() {
     + (b.plans.length ? `<section><div class="t"><h2>공부</h2>${a.length ? `<span>${done}/${a.length}</span>` : ''}</div><div class="box">${a.map(d => row(d)).join('') + logs.map(logRow).join('') || `<p class="none">${rests.length ? esc(rests.join(', ')) : '이 날은 진도가 없어요.'}</p>`}</div></section>` : '')
     + routinesOn(sel).map(d => { const r = b.routines.find(r => r.id === d.plan), ex = r?.sets[d.set]?.exercises ?? []; return `<section><div class="t"><h2>${esc(d.title)}</h2><span>${d.steps.filter(Boolean).length}/${d.steps.length}</span></div><div class="box">${ex.map((e, i) => `<div class="row">${box(d.id + '/' + i, d.steps[i], r.color, `${esc(e.name)}${e.amount ? ` <span style="font-weight:400">${esc(e.amount)}</span>` : ''}`, esc(e.note))}</div>`).join('')}</div></section>`; }).join('')
     + (b.routines.length && !routinesOn(sel).length ? '<section><div class="t"><h2>루틴</h2></div><div class="box"><p class="none">이 날은 루틴이 없어요.</p></div></section>' : '')
-    + (!b.plans.length && !b.routines.length ? '<section><p class="none">PC에 아직 학습 계획과 루틴이 없어요. PC에서 만들면 여기에 나와요.</p></section>' : '');
+    + (!b.plans.length && !b.routines.length ? '<section><p class="none">PC에서 받은 학습 계획과 루틴이 없어요. PC에 있는데 여기에 안 보이면, 그 계획의 "달력에 보이기"가 켜져 있는지 봐 주세요.</p></section>' : '');
 }
 
 const bar = (g, c) => g.all ? `<div class="bar" style="--c:${color(c)}"><i style="width:${g.read / g.all * 100}%"></i>${g.due == null ? '' : `<u style="left:${Math.min(99.5, g.due / g.all * 100)}%"></u>`}</div>` : '';
@@ -376,6 +390,7 @@ addEventListener('offline', mark);
 setInterval(look, 60000);
 
 comeBack();
+fitWidth();
 draw(true);
 if (said) toast(said);
 if (!(keep.get('linked') && renew())) sync();
