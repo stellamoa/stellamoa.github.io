@@ -180,7 +180,7 @@ const behind = () => b.days.filter(d => d.day < now && !d.done && planOf(d)).sor
 
 const box = (key, on, c, title, sub) => `<button class="chk" role="checkbox" aria-checked="${!!on}" data-k="${esc(key)}" style="--c:${color(c)}">${TICK}<span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
 const row = (d, day, name = true) => { const p = planOf(d); return `<div class="row">${box(d.id, d.done, p.color, esc(d.title), [name && p.name, day && `${md(d.day)} ${W[weekday(d.day)]}`, d.where].filter(Boolean).map(esc).join(' · '))}<button class="more" data-m="${esc(d.id)}" aria-label="${esc(d.title)} 날짜 옮기기">${MORE}</button></div>`; };
-const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span>${DOWN}</button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
+const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span>${DOWN}</button><button class="help" data-a="guide" aria-label="쓰는 법 보기"><span>?</span></button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
 const need = () => trouble === 'sign' ? '<section><div class="box bar-need"><span>구글에 다시 연결하면 PC와 맞춰요. 체크한 것은 이 휴대폰에 남아 있어요.</span><button class="btn" data-a="sign">연결</button></div></section>'
   : trouble === 'new' ? '<section><div class="box bar-need"><span>PC의 앱이 더 새로워요. 이 화면을 새로 고쳐 주세요.</span><button class="btn" data-a="reload">새로 고침</button></div></section>'
   : noBook ? '<section><div class="box bar-need"><span>PC에서 휴대폰 화면이 꺼져 있어요. 마지막으로 받은 내용을 보여 드려요.</span></div></section>' : '';
@@ -191,12 +191,13 @@ function logRow(p) {
   return `<form class="log" data-log="${esc(p.id)}"><label for="log-${esc(p.id)}"><b style="font-weight:600">${esc(p.name)}</b><small style="display:block;font-size:14px;color:var(--sub)">${p.log.read ? `${p.log.read}${esc(p.unit)}까지 했어요` : '아직 적은 것이 없어요'}${g.all ? ` · 전체 ${g.all}${esc(p.unit)}` : ''}</small></label><input id="log-${esc(p.id)}" inputmode="numeric" autocomplete="off" placeholder="${esc(p.unit)}" aria-label="오늘 한 데까지"><button class="btn">적기</button></form>`;
 }
 
-/** Shown until it is put away, once on each phone; the sheet behind the status button brings it back. */
-const guide = () => keep.get('guide') || !(b.plans.length || b.routines.length) ? '' : `<section><div class="box guide"><h2>처음이라면 이것만 알아 두세요</h2><dl>
+/** Shown until it is put away, once on each phone; the ? in the corner shows it again on any screen. */
+const HOWTO = `<dl>
   <div><dt><span class="like">PC와 같아요${DOWN}</span></dt><dd>맨 위의 이 단추를 누르면 바로 맞추거나 연결을 끊을 수 있어요.</dd></div>
   <div><dt>${MORE}</dt><dd>공부 옆의 점 세 개를 누르면 다른 날로 옮겨요.</dd></div>
   <div><dt>${TICK}</dt><dd>체크한 것은 PC에서 스텔라 모아가 켜져 있을 때 PC에도 반영돼요.</dd></div>
-</dl><button class="btn" data-a="known">알겠어요</button></div></section>`;
+</dl>`;
+const guide = () => keep.get('guide') || !(b.plans.length || b.routines.length) ? '' : `<section><div class="box guide"><h2>처음이라면 이것만 알아 두세요</h2>${HOWTO}<button class="btn" data-a="known">알겠어요</button></div></section>`;
 
 function today() {
   const a = studyOn(sel), l = behind(), done = a.filter(d => d.done).length, start = add(sel, -weekday(sel)), logs = sel === now ? b.plans.filter(p => p.log) : [];
@@ -329,7 +330,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; 
 
 function accountSheet() {
   const n = left().length;
-  sheet(`<h3>PC와 맞추기</h3><p>${esc(keep.get('mail') ?? '')}${n ? `<br>PC가 아직 받지 않은 것 ${n}개. PC에서 스텔라 모아가 켜지면 받아 가요.` : ''}</p><button class="btn q" data-t="now">지금 맞추기</button>${install ? '<button class="btn q" data-t="install">홈 화면에 추가</button>' : ''}${keep.get('guide') ? '<button class="btn q" data-t="guide">쓰는 법 다시 보기</button>' : ''}<button class="btn q" data-t="leave">이 휴대폰에서 연결 끊기</button>`, act);
+  sheet(`<h3>PC와 맞추기</h3><p>${esc(keep.get('mail') ?? '')}${n ? `<br>PC가 아직 받지 않은 것 ${n}개. PC에서 스텔라 모아가 켜지면 받아 가요.` : ''}</p><button class="btn q" data-t="now">지금 맞추기</button>${install ? '<button class="btn q" data-t="install">홈 화면에 추가</button>' : ''}<button class="btn q" data-t="leave">이 휴대폰에서 연결 끊기</button>`, act);
 }
 
 function act(a) {
@@ -340,7 +341,7 @@ function act(a) {
   else if (a === 'install') { install?.prompt(); install = null; }
   else if (a === 'account') accountSheet();
   else if (a === 'known') { keep.set('guide', true); draw(); }
-  else if (a === 'guide') { keep.set('guide', null); sel = now; if (view() === 'today') draw(true); else location.hash = 'today'; }
+  else if (a === 'guide') sheet(`<h3>쓰는 법</h3><div class="guide">${HOWTO}</div>`, act);
   else if (a === 'late') { late = !late; draw(); }
   else if (a === 'pull') move(behind(), now);
   else if (a === 'leave') {
