@@ -9,7 +9,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:
 :focus-visible{outline:2px solid var(--fill);outline-offset:2px;border-radius:8px}
 h1,h2,h3,p{margin:0}
 #app{position:relative;height:100dvh;max-width:430px;margin:auto;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
-@media(min-width:620px){body{display:grid;place-items:center}#app{width:412px;height:min(880px,96vh);border-radius:36px;box-shadow:0 0 0 9px #1B2A4E,0 24px 60px #1b2a4e55}}
+@media(min-width:620px) and (pointer:fine){body{display:grid;place-items:center}#app{width:412px;height:min(880px,96vh);border-radius:36px;box-shadow:0 0 0 9px #1B2A4E,0 24px 60px #1b2a4e55}}
 main{flex:1;overflow-y:auto;padding-bottom:24px;overscroll-behavior:contain}
 header{background:var(--head);color:#fff;padding:calc(16px + env(safe-area-inset-top,0px)) 18px 14px;position:relative;overflow:hidden}
 header h1{font-size:25px;line-height:1.2;font-weight:700}
