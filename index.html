@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>스텔라 모아</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="PC의 스텔라 모아에서 만든 학습 계획과 루틴을 휴대폰에서 보고 체크해요.">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://www.googleapis.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#3568C9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#262E50" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <main id="main"></main>
+  <div id="toast" role="status" hidden></div>
+  <nav id="nav" aria-label="화면" hidden></nav>
+  <div id="sheet" role="dialog" aria-modal="true" hidden></div>
+</div>
+<noscript>이 화면을 보려면 브라우저에서 자바스크립트를 켜 주세요.</noscript>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
