@@ -1,0 +1,382 @@
+import { laidOver, waiting, iso, date, add, weekday, monday, progress } from './book.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const color = c => /^#[0-9a-f]{6}$/i.test(c) ? c : '#5B8DEF';
+
+// ---------------------------------------------------------------- kept on this phone
+
+const keep = {
+  get(key, none = null) { try { return JSON.parse(localStorage.getItem('sm.' + key)) ?? none; } catch { return none; } },
+  set(key, value) { try { value == null ? localStorage.removeItem('sm.' + key) : localStorage.setItem('sm.' + key, JSON.stringify(value)); } catch { /* full or not allowed: it goes on without */ } },
+};
+const device = keep.get('device') ?? crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+keep.set('device', device);
+
+// ---------------------------------------------------------------- Google sign-in
+// The whole page goes to Google and comes back with a one-hour pass in the address. While Google still knows the account
+// this takes a moment and shows nothing (prompt=none), so the pass is renewed when the page is opened. No password comes here.
+
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const HOME = location.origin + location.pathname;
+const pass = () => { const p = keep.get('pass'); return p && p.until > Date.now() ? p.token : null; };
+
+function signIn(prompt) {
+  if (!self.STELLA?.clientId) { toast('아직 준비 중이에요. 조금 뒤에 다시 열어 주세요.'); return; }
+  const state = crypto.randomUUID(), mail = keep.get('mail');
+  keep.set('state', state);
+  keep.set('tried', Date.now());
+  sessionStorage.setItem('sm.view', view());
+  const q = new URLSearchParams({ client_id: STELLA.clientId, redirect_uri: HOME, response_type: 'token', scope: SCOPE, state, include_granted_scopes: 'false' });
+  if (prompt) q.set('prompt', prompt);
+  if (mail && prompt !== 'select_account') q.set('login_hint', mail);
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
+}
+
+/** Renews the pass without asking, at most once in five minutes so that it can never go round in circles. */
+function renew() {
+  if (!keep.get('linked') || keep.get('ask') || pass() || !navigator.onLine || Date.now() - keep.get('tried', 0) < 3e5) return false;
+  signIn('none');
+  return true;
+}
+
+let said = null; // what to tell once the page is up
+function comeBack() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.has('state')) return;
+  const mine = h.get('state') === keep.get('state');
+  keep.set('state', null);
+  history.replaceState(null, '', HOME + '#' + (sessionStorage.getItem('sm.view') ?? 'today'));
+  if (!mine) return;
+  if (h.get('access_token') && (h.get('scope') ?? SCOPE).split(' ').includes(SCOPE)) {
+    keep.set('pass', { token: h.get('access_token'), until: Date.now() + (+h.get('expires_in') || 3600) * 1000 - 60000 });
+    keep.set('linked', true);
+    keep.set('ask', null);
+    return;
+  }
+  keep.set('ask', true); // Google wants to see the user first
+  if (h.get('access_token')) said = '드라이브 권한을 허용해야 볼 수 있어요. 다시 연결해 주세요.';
+  else if (h.get('error') === 'access_denied') said = '연결을 취소했어요.';
+}
+
+// ---------------------------------------------------------------- the hidden folder on the Drive
+
+const FILES = 'https://www.googleapis.com/drive/v3/files', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+class NeedSignIn extends Error {}
+
+async function ask(url, options = {}) {
+  const token = pass();
+  if (!token) throw new NeedSignIn();
+  const r = await fetch(url, { ...options, cache: 'no-store', signal: AbortSignal.timeout(30000), headers: { ...options.headers, Authorization: 'Bearer ' + token } });
+  if (r.status === 401) { keep.set('pass', null); throw new NeedSignIn(); }
+  if (!r.ok) {
+    const text = await r.text();
+    if (r.status === 403 && /insufficient/i.test(text)) { keep.set('pass', null); keep.set('ask', true); throw new NeedSignIn(); }
+    throw new Error('HTTP ' + r.status);
+  }
+  return r;
+}
+
+async function put(id, name, body) {
+  const edge = 'sm' + crypto.randomUUID(), about = id ? {} : { name, parents: ['appDataFolder'] }, part = (x) => `--${edge}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(x)}\r\n`;
+  await ask(UPLOAD + (id ? '/' + encodeURIComponent(id) : '') + '?uploadType=multipart&fields=id', {
+    method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + edge }, body: part(about) + part(body) + `--${edge}--`,
+  });
+}
+
+let book = keep.get('book'), tag = keep.get('tag'), noBook = keep.get('nobook', false), busy = false, again = false, trouble = null, checked = 0;
+const changes = () => keep.get('changes', []);
+const left = () => waiting(changes(), book, device);
+
+async function sync() {
+  if (busy) { again = true; return; }
+  if (!keep.get('linked')) return;
+  busy = true;
+  mark();
+  let drawn = false;
+  try {
+    const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '100', orderBy: 'createdTime', fields: 'files(id,name,version,md5Checksum)' });
+    const files = (await (await ask(FILES + '?' + q)).json()).files ?? [];
+    const theirs = files.find(f => f.name === 'book.json'), ours = files.find(f => f.name === `phone-${device}.json`);
+    const now = theirs ? theirs.id + ':' + (theirs.md5Checksum ?? theirs.version) : null;
+    if (theirs && (now !== tag || !book)) {
+      const b = await (await ask(`${FILES}/${encodeURIComponent(theirs.id)}?alt=media`)).json();
+      if (b.version > 1) throw new Error('new');
+      book = { ...b, days: b.days ?? [], plans: b.plans ?? [], routines: b.routines ?? [] };
+      tag = now;
+      keep.set('book', book);
+      keep.set('tag', tag);
+      keep.set('changes', left()); // the rest is in the book now
+      drawn = true;
+    }
+    if (noBook !== !theirs) { noBook = !theirs; keep.set('nobook', noBook); drawn = true; }
+    // Written once more after the PC has taken everything in, to leave the file empty.
+    const mine = left(), top = mine.at(-1)?.n ?? 0;
+    if (theirs && (mine.length || ours) && (keep.get('sent') !== top || (mine.length && !ours))) {
+      await put(ours?.id, `phone-${device}.json`, { device, changes: mine });
+      keep.set('sent', top);
+    }
+    if (!keep.get('mail')) {
+      const who = await ask('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)').then(r => r.json()).catch(() => null);
+      if (who?.user?.emailAddress) keep.set('mail', who.user.emailAddress);
+    }
+    trouble = null;
+    checked = Date.now();
+  } catch (e) {
+    trouble = e instanceof NeedSignIn ? 'sign' : e.message === 'new' ? 'new' : 'net';
+    drawn = true;
+  }
+  busy = false;
+  if (trouble === 'sign' && !document.hidden && renew()) return;
+  if (drawn) draw(); else mark();
+  if (again) { again = false; sync(); }
+}
+
+let soon;
+function change(...list) {
+  let n = Math.max(keep.get('n', 0), book?.seen?.[device] ?? 0);
+  const at = new Date().toISOString();
+  keep.set('changes', [...changes(), ...list.map(c => ({ ...c, n: ++n, at, today: iso(new Date()) }))]);
+  keep.set('n', n);
+  draw();
+  clearTimeout(soon);
+  soon = setTimeout(sync, 1200);
+}
+
+// ---------------------------------------------------------------- pictures
+
+const STAR = '<svg viewBox="26 24 202 216" class="star" aria-hidden="true"><g transform="translate(126 143) scale(0.405) translate(-621 -640)"><path d="M727 446C722 470 714 492 702 512" fill="none" stroke="#A9EBC0" stroke-width="26"/><path d="M737 405C752 392 770 386 787 386C808 386 823 399 823 416C823 440 793 456 757 456C742 456 731 454 718 451C679 443 649 425 649 401C649 383 663 371 682 371C704 371 724 386 737 405Z" transform="translate(729 452) scale(1.25) translate(-729 -452)" fill="#A9EBC0"/><path d="M615 452C655 452 684 482 706 508C716 520 725 526 745 529C795 535 852 548 852 603C852 645 812 662 812 694C812 715 828 742 828 775C828 808 804 831 768 831C728 831 696 811 660 811C613 811 575 867 525 867C489 867 470 837 470 797C470 777 471 763 470 751C469 737 464 731 452 723C425 707 390 690 390 651C390 597 462 575 500 558C520 549 525 539 534 520C553 480 576 452 615 452Z" fill="#fff"/><g fill="#3568C9"><ellipse cx="585" cy="668.5" rx="28" ry="42.5" transform="rotate(-8 585 668)"/><ellipse cx="693" cy="647.5" rx="28" ry="42.5" transform="rotate(-8 693 647)"/></g></g></svg>';
+const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="6"/><path d="M7 12.5l3.5 3.5L17 8.8"/></svg>';
+const YES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3"/></svg>';
+const TABS = [['today', '오늘', 'M5 6.5h14v13H5zM8.5 4v4M15.5 4v4M9 13.5l2.2 2.2 4-4.2'], ['plans', '학습 계획', 'M12 5L2.5 9.5 12 14l9.5-4.5zM6.5 11.6v4.6c3 2.6 8 2.6 11 0v-4.6M21.5 9.5v5'], ['routine', '루틴', 'M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19M16 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5M8 21l-3-3 3-3']];
+
+// ---------------------------------------------------------------- the screens
+
+const W = '일월화수목금토', md = s => { const d = date(s); return `${d.getMonth() + 1}월 ${d.getDate()}일`; };
+let now = iso(new Date()), sel = now, b = null; // b: the book with this phone's changes on it
+let late = false, openWeek = null, openSet = null, cheered = keep.get('cheered');
+
+const view = () => { const h = location.hash.slice(1); return /^plan-\d+$/.test(h) || h === 'plans' || h === 'routine' ? h : 'today'; };
+const planOf = d => b.plans.find(p => p.id === d.plan);
+const studyOn = s => b.days.filter(d => d.day === s && planOf(d));
+const routinesOn = s => b.days.filter(d => d.day === s && d.steps);
+const behind = () => b.days.filter(d => d.day < now && !d.done && planOf(d)).sort((x, y) => x.day < y.day ? -1 : 1);
+
+const box = (key, on, c, title, sub) => `<button class="chk" role="checkbox" aria-checked="${!!on}" data-k="${esc(key)}" style="--c:${color(c)}">${TICK}<span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+const row = (d, day, name = true) => { const p = planOf(d); return `<div class="row">${box(d.id, d.done, p.color, esc(d.title), [name && p.name, day && `${md(d.day)} ${W[weekday(d.day)]}`, d.where].filter(Boolean).map(esc).join(' · '))}<button class="more" data-m="${esc(d.id)}" aria-label="${esc(d.title)} 날짜 옮기기">${MORE}</button></div>`; };
+const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span></button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
+const need = () => trouble === 'sign' ? '<section><div class="box bar-need"><span>구글에 다시 연결하면 PC와 맞춰요. 체크한 것은 이 휴대폰에 남아 있어요.</span><button class="btn" data-a="sign">연결</button></div></section>'
+  : trouble === 'new' ? '<section><div class="box bar-need"><span>PC의 앱이 더 새로워요. 이 화면을 새로 고쳐 주세요.</span><button class="btn" data-a="reload">새로 고침</button></div></section>'
+  : noBook ? '<section><div class="box bar-need"><span>PC에서 휴대폰 화면이 꺼져 있어요. 마지막으로 받은 내용을 보여 드려요.</span></div></section>' : '';
+const share = s => { const a = [...studyOn(s), ...routinesOn(s)]; return a.length ? a.filter(d => d.done).length / a.length : 0; };
+
+function logRow(p) {
+  const g = progress(b, p, now);
+  return `<form class="log" data-log="${esc(p.id)}"><label for="log-${esc(p.id)}"><b style="font-weight:600">${esc(p.name)}</b><small style="display:block;font-size:14px;color:var(--sub)">${p.log.read ? `${p.log.read}${esc(p.unit)}까지 했어요` : '아직 적은 것이 없어요'}${g.all ? ` · 전체 ${g.all}${esc(p.unit)}` : ''}</small></label><input id="log-${esc(p.id)}" inputmode="numeric" autocomplete="off" placeholder="${esc(p.unit)}" aria-label="오늘 한 데까지"><button class="btn">적기</button></form>`;
+}
+
+function today() {
+  const a = studyOn(sel), l = behind(), done = a.filter(d => d.done).length, start = add(sel, -weekday(sel)), logs = sel === now ? b.plans.filter(p => p.log) : [];
+  const days = [0, 1, 2, 3, 4, 5, 6].map(i => { const s = add(start, i); return `<button data-d="${s}" aria-pressed="${s === sel}" class="${s === now ? 'now' : ''}" aria-label="${md(s)}">${W[i]}<b>${date(s).getDate()}</b><u><i style="width:${share(s) * 100}%"></i></u></button>`; }).join('');
+  const rests = b.plans.flatMap(p => (p.rests ?? []).filter(r => r.day === sel).map(r => `${p.name} · ${r.text}`));
+  return head(`${md(sel)} ${W[weekday(sel)]}요일`, a.length ? `공부 ${a.length}개 중 ${done}개 했어요` : '공부가 없는 날이에요',
+    `<div class="week">${days}</div><div class="nav"><button data-d="${add(sel, -7)}">‹ 지난 주</button>${sel === now ? '' : `<button data-d="${now}">오늘로</button>`}<button data-d="${add(sel, 7)}">다음 주 ›</button></div>`)
+    + (sel === now && l.length ? `<section><div class="box"><button class="late" data-a="late" aria-expanded="${late}"><span>밀린 공부 ${l.length}개</span><span>${late ? '접기' : '보기'}</span></button>${late ? l.map(d => row(d, true)).join('') + '<div class="row" style="padding:12px 14px"><button class="btn q" data-a="pull" style="width:100%">모두 오늘로 옮기기</button></div>' : ''}</div></section>` : '')
+    + (b.plans.length ? `<section><div class="t"><h2>공부</h2>${a.length ? `<span>${done}/${a.length}</span>` : ''}</div><div class="box">${a.map(d => row(d)).join('') + logs.map(logRow).join('') || `<p class="none">${rests.length ? esc(rests.join(', ')) : '이 날은 진도가 없어요.'}</p>`}</div></section>` : '')
+    + routinesOn(sel).map(d => { const r = b.routines.find(r => r.id === d.plan), ex = r?.sets[d.set]?.exercises ?? []; return `<section><div class="t"><h2>${esc(d.title)}</h2><span>${d.steps.filter(Boolean).length}/${d.steps.length}</span></div><div class="box">${ex.map((e, i) => `<div class="row">${box(d.id + '/' + i, d.steps[i], r.color, `${esc(e.name)}${e.amount ? ` <span style="font-weight:400">${esc(e.amount)}</span>` : ''}`, esc(e.note))}</div>`).join('')}</div></section>`; }).join('')
+    + (b.routines.length && !routinesOn(sel).length ? '<section><div class="t"><h2>루틴</h2></div><div class="box"><p class="none">이 날은 루틴이 없어요.</p></div></section>' : '')
+    + (!b.plans.length && !b.routines.length ? '<section><p class="none">PC에 아직 학습 계획과 루틴이 없어요. PC에서 만들면 여기에 나와요.</p></section>' : '');
+}
+
+const bar = (g, c) => g.all ? `<div class="bar" style="--c:${color(c)}"><i style="width:${g.read / g.all * 100}%"></i>${g.due == null ? '' : `<u style="left:${Math.min(99.5, g.due / g.all * 100)}%"></u>`}</div>` : '';
+const pace = g => g.late ? `밀린 공부 ${g.late}개${g.latePages ? ` · ${g.latePages}${esc(g.unit)}` : ''}` : g.all && g.read >= g.all ? '다 끝냈어요' : g.due == null ? '' : '계획대로 가고 있어요';
+const stage = p => (p.stages ?? []).find(s => now >= s.start && now <= (s.end ?? s.start))?.name ?? (p.round > 1 ? `${p.round}회독` : '');
+
+function plans() {
+  const groups = Map.groupBy ? Map.groupBy(b.plans, p => p.folder ?? '') : b.plans.reduce((m, p) => m.set(p.folder ?? '', [...m.get(p.folder ?? '') ?? [], p]), new Map());
+  const card = p => { const g = progress(b, p, now); return `<button class="plan" data-go="plan-${b.plans.indexOf(p) + 1}" style="--c:${color(p.color)}"><div class="pl"><h3><i class="dot"></i>${esc(p.name)}</h3><span class="big">${g.all ? Math.round(g.read / g.all * 100) + '%' : ''}</span></div>${bar(g, p.color)}<div class="pl"><span>${g.read}${g.all ? ` / ${g.all}` : ''}${esc(g.unit)}</span><span>${g.end ? md(g.end) + '까지' : ''}</span></div><p style="margin-top:4px;${g.late ? 'color:var(--red)' : ''}">${pace(g)}</p></button>`; };
+  return head('학습 계획', b.plans.length ? `${b.plans.length}개를 하고 있어요` : '아직 계획이 없어요')
+    + `<section>${[...groups].map(([f, list]) => (f ? `<h4>${esc(f)}</h4>` : groups.size > 1 ? '<h4>폴더 없음</h4>' : '') + `<div class="box">${list.map(card).join('')}</div>`).join('')}${b.plans.length ? '<p class="hint">세로선은 어제까지 했어야 할 곳이에요. 누르면 날짜별 진도가 나와요.</p>' : '<p class="none">PC에서 학습 계획을 만들면 여기에 나와요.</p>'}</section>`;
+}
+
+function plan(i) {
+  const p = b.plans[i];
+  if (!p) return plans();
+  const g = progress(b, p, now), all = [...g.rows, ...(p.rests ?? []).map(r => ({ rest: r.text, day: r.day }))].sort((x, y) => x.day < y.day ? -1 : x.day > y.day ? 1 : 0), weeks = new Map();
+  for (const d of all) weeks.set(monday(d.day), [...weeks.get(monday(d.day)) ?? [], d]);
+  openWeek ??= weeks.has(monday(now)) ? monday(now) : [...weeks.keys()].find(w => w > now) ?? [...weeks.keys()].at(-1);
+  const minutes = (p.steps ?? []).reduce((n, s) => n + s.minutes, 0);
+  return head(`<button data-go="plans" aria-label="학습 계획으로 돌아가기" style="padding-inline-end:10px;height:44px">‹</button>${esc(p.name)}`, esc(p.book ?? ''))
+    + `<section><div class="box" style="padding:16px"><div class="pl"><span class="big">${g.read}${esc(g.unit)}</span><span>${g.all ? `전체 ${g.all}${esc(g.unit)}` : ''}</span></div>${bar(g, p.color)}<p style="font-size:14px;color:var(--sub)">${[esc(stage(p)), g.end && md(g.end) + '까지', pace(g)].filter(Boolean).join(' · ')}</p></div></section>`
+    + (p.log ? `<section><div class="box">${logRow(p)}</div></section>` : `<section><div class="t"><h2>날짜별 진도</h2></div>${[...weeks].map(([w, list], n) => { const real = list.filter(d => !d.rest); return `<div class="box" style="margin-bottom:8px"><button class="wk" data-w="${w}" aria-expanded="${openWeek === w}">${n + 1}주차 ${md(list[0].day)}~<span>${real.filter(d => d.done).length}/${real.length}</span></button>${openWeek === w ? list.map(d => d.rest ? `<div class="row none">${md(d.day)} · ${esc(d.rest)}</div>` : row(d, true, false)).join('') : ''}</div>`; }).join('')}</section>`)
+    + (minutes ? `<section><div class="t"><h2>하루 공부법</h2><span>${minutes}분</span></div><div class="box steps">${p.steps.map(s => `<div><b>${+s.minutes}분</b><span>${esc(s.text)}</span></div>`).join('')}</div></section>` : '');
+}
+
+function routine() {
+  const m = monday(now), seven = [0, 1, 2, 3, 4, 5, 6];
+  const days = r => new Map(b.days.filter(d => d.plan === r.id).map(d => [d.day, d]));
+  const week = (r, from) => { const have = days(r); return seven.map(i => { const s = add(from, i), d = have.get(s); return d ? `<i class="${d.done ? 'y' : ''} ${s === now ? 'n' : ''}" role="img" aria-label="${md(s)} ${d.done ? '했음' : '아직'}">${d.done ? YES : ''}</i>` : '<i class="off"></i>'; }).join(''); };
+  const inWeek = b.days.filter(d => d.steps && d.day >= m && d.day <= add(m, 6));
+  return head(b.routines.length === 1 ? esc(b.routines[0].name) : '루틴', inWeek.length ? `이번 주 ${inWeek.length}번 중 ${inWeek.filter(d => d.done).length}번 했어요` : '이번 주에는 루틴이 없어요')
+    + b.routines.map(r => `<section>${b.routines.length > 1 || r.paused ? `<div class="t"><h2>${esc(r.name)}</h2>${r.paused ? '<span>쉬는 중</span>' : ''}</div>` : ''}<div class="box grid" style="--c:${color(r.color)}"><span></span>${seven.map(i => `<b>${W[(i + 1) % 7]}</b>`).join('')}<span>지난 주</span>${week(r, add(m, -7))}<span>이번 주</span>${week(r, m)}</div></section><section><div class="t"><h2>요일별 내용</h2></div>${r.sets.map((q, i) => { const key = r.id + i, open = (openSet ?? (q.days.includes(weekday(now)) ? key : null)) === key; return `<div class="box" style="margin-bottom:8px"><button class="wk" data-s="${esc(key)}" aria-expanded="${open}">${[...q.days].sort((x, y) => (x + 6) % 7 - (y + 6) % 7).map(d => W[d]).join('·')}${q.title ? ' · ' + esc(q.title) : ''}<span>${q.exercises.length}종목</span></button>${open ? q.exercises.map(e => `<div class="ex" style="padding-left:14px"><b style="font-weight:600">${esc(e.name)}</b> ${esc(e.amount)}<small>${esc(e.note)}</small></div>`).join('') : ''}</div>`; }).join('')}</section>`).join('')
+    + `<section style="padding-top:0"><p class="hint">${b.routines.length ? '종목 체크는 "오늘" 화면에서 해요. 못 한 날은 쌓이지 않아요.' : 'PC에서 루틴을 만들면 여기에 나와요.'}</p></section>`;
+}
+
+function hello() {
+  const linked = keep.get('linked') && trouble !== 'sign';
+  const steps = '<ol><li>PC의 스텔라 모아에서 <b>계정·동기화</b>를 열어요.</li><li>Google 계정 아래의 <b>휴대폰 화면 켜기</b>를 눌러요.</li><li>여기로 돌아오면 계획과 루틴이 나와요.</li></ol>';
+  const title = !linked ? '공부와 루틴을<br>휴대폰에서' : noBook ? 'PC에서 켜 주세요' : trouble ? '받지 못했어요' : '불러오는 중이에요';
+  const sub = !linked ? 'PC의 스텔라 모아와 이어져요' : keep.get('mail') ? esc(keep.get('mail')) : '';
+  return `<div class="hello"><header>${STAR}<h1>${title}</h1><p>${sub}</p></header><section>`
+    + (!linked ? `<button class="btn" data-a="sign">구글 계정으로 연결</button><p class="hint" style="padding:0">PC에서 쓰는 구글 계정과 같은 계정을 골라 주세요. 구글 드라이브의 스텔라 모아 전용 폴더만 읽고 써요. 다른 파일은 볼 수 없어요.</p><h2 style="font-size:17px;margin-top:10px">PC에서 먼저 켜 주세요</h2>${steps}<p class="hint" style="padding:0"><a href="https://rendodas1.github.io/stellamoa-releases/privacy.html" style="color:var(--blue)">개인정보처리방침</a></p>`
+      : noBook ? `${steps}<button class="btn" data-a="now">다시 확인</button><button class="btn q" data-a="other">다른 구글 계정으로 연결</button>`
+      : trouble ? '<p>인터넷 연결을 확인하고 다시 눌러 주세요.</p><button class="btn" data-a="now">다시 받기</button>' : '') + '</section></div>';
+}
+
+/** The line at the top: whether the PC has what was done here. */
+function mark() {
+  const s = $('sync');
+  if (!s) return;
+  const n = left().length, sent = keep.get('sent') === changes().at(-1)?.n;
+  const [state, text] = trouble === 'sign' ? ['bad', '구글 연결이 필요해요']
+    : busy && n && !sent ? ['go', '보내는 중']
+    : trouble === 'net' || !navigator.onLine ? ['bad', n && !sent ? '인터넷이 되면 보낼게요' : '인터넷에 연결되지 않았어요']
+    : n ? ['go', sent ? 'PC가 켜져 있으면 곧 반영돼요' : '보내는 중']
+    : ['', checked ? 'PC와 같아요' : '확인하는 중'];
+  s.className = 'sync ' + state;
+  s.lastChild.textContent = text;
+}
+
+function draw(top) {
+  const v = view(), m = $('main'), y = m.scrollTop, focus = document.activeElement?.dataset?.k, typing = document.activeElement?.closest?.('form');
+  if (typing?.querySelector('input').value && !top) { mark(); return; } // not while a number is being written
+  b = book && laidOver(book, left());
+  $('nav').hidden = !b;
+  m.innerHTML = !b ? hello() : v === 'plans' ? plans() : v === 'routine' ? routine() : v === 'today' ? today() : plan(+v.slice(5) - 1);
+  m.scrollTop = top ? 0 : y;
+  if (focus) m.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  $('nav').innerHTML = TABS.map(t => `<a href="#${t[0]}" ${v.startsWith(t[0].slice(0, 4)) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${t[2]}"/></svg>${t[1]}</a>`).join('');
+  mark();
+}
+
+// ---------------------------------------------------------------- what a tap does
+
+let timer;
+function toast(text, undo, star) {
+  const o = $('toast');
+  o.innerHTML = (star ? STAR.replace(' class="star"', '') : '') + `<span>${esc(text)}</span>` + (undo ? '<button>되돌리기</button>' : '');
+  o.hidden = false;
+  if (undo) o.querySelector('button').onclick = () => { o.hidden = true; undo(); };
+  clearTimeout(timer);
+  timer = setTimeout(() => { o.hidden = true; }, undo ? 6000 : 3000);
+}
+
+function move(list, to) {
+  const from = list.map(d => [d.id, d.day]);
+  change(...list.map(d => ({ kind: 'move', id: d.id, value: to, was: d.day })));
+  toast(`${md(to)}로 옮겼어요`, () => change(...from.map(([id, day]) => ({ kind: 'move', id, value: day, was: to }))));
+}
+
+let opener;
+function sheet(html, act) {
+  const s = $('sheet');
+  opener = document.activeElement;
+  s.innerHTML = `<div>${html}<button class="btn" data-t="close">닫기</button></div>`;
+  s.hidden = false;
+  s.querySelector('button').focus();
+  s.onclick = e => {
+    const t = e.target.closest('[data-t]')?.dataset.t;
+    if (!t && e.target !== s) return;
+    shut();
+    if (t && t !== 'close') act(t);
+  };
+  s.onchange = e => { if (e.target.value) { shut(); act(e.target.value); } };
+}
+function shut() { if ($('sheet').hidden) return; $('sheet').hidden = true; opener?.focus?.({ preventScroll: true }); }
+
+function moveSheet(d) {
+  const sat = add(now, (6 - weekday(now) + 7) % 7), to = [[now, '오늘로'], [add(now, 1), '내일로'], [sat, '토요일로']].filter((e, i, a) => e[0] !== d.day && a.findIndex(x => x[0] === e[0]) === i);
+  sheet(`<h3>${esc(d.title)}</h3><p>${[planOf(d).name, d.where, md(d.day)].filter(Boolean).map(esc).join(' · ')}</p>${to.map(e => `<button class="btn q" data-t="${e[0]}">${e[1]} 옮기기</button>`).join('')}<label for="day" style="font-size:14px;color:var(--sub)">다른 날로 옮기기</label><input type="date" id="day" min="2020-01-01" max="2099-12-31">`,
+    day => { if (/^\d{4}-\d\d-\d\d$/.test(day) && day !== d.day) move([d], day); });
+}
+
+let install; // Chrome's offer to put the page on the home screen
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; });
+
+function accountSheet() {
+  const n = left().length;
+  sheet(`<h3>PC와 맞추기</h3><p>${esc(keep.get('mail') ?? '')}${n ? `<br>PC가 아직 받지 않은 것 ${n}개. PC에서 스텔라 모아가 켜지면 받아 가요.` : ''}</p><button class="btn q" data-t="now">지금 맞추기</button>${install ? '<button class="btn q" data-t="install">홈 화면에 추가</button>' : ''}<button class="btn q" data-t="leave">이 휴대폰에서 연결 끊기</button>`, act);
+}
+
+function act(a) {
+  if (a === 'sign') { keep.set('ask', null); signIn(keep.get('linked') ? '' : 'select_account'); }
+  else if (a === 'other') signIn('select_account');
+  else if (a === 'reload') location.reload();
+  else if (a === 'now') { if (!pass()) act('sign'); else sync(); }
+  else if (a === 'install') { install?.prompt(); install = null; }
+  else if (a === 'account') accountSheet();
+  else if (a === 'late') { late = !late; draw(); }
+  else if (a === 'pull') move(behind(), now);
+  else if (a === 'leave') {
+    const n = left().length;
+    sheet(`<h3>연결을 끊을까요?</h3><p>${n ? `PC가 아직 받지 않은 ${n}개는 반영되지 않을 수 있어요. ` : ''}이 휴대폰에 받아 둔 내용만 지워요. PC의 계획과 기록은 그대로 있어요.</p><button class="btn q" data-t="gone">연결 끊기</button>`, () => {
+      // Not taken back at Google: that would sign the PC out as well.
+      for (const k of ['pass', 'linked', 'ask', 'mail', 'book', 'tag', 'nobook', 'changes', 'sent', 'tried', 'cheered']) keep.set(k, null);
+      book = tag = trouble = null; noBook = false; location.hash = 'today'; draw(true);
+    });
+  }
+}
+
+$('main').addEventListener('click', e => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.k) {
+    const [id, step] = d.k.split('/'), item = b.days.find(x => x.id === id), on = t.getAttribute('aria-checked') === 'true';
+    if (!item || t.dataset.busy) return;
+    t.dataset.busy = 1;
+    t.setAttribute('aria-checked', !on);
+    const c = { kind: 'done', id, value: on ? '0' : '1', was: on ? '1' : '0' };
+    if (step != null) Object.assign(c, { kind: 'step', step: +step, name: b.routines.find(r => r.id === item.plan)?.sets[item.set]?.exercises[step]?.name });
+    setTimeout(() => {
+      change(c);
+      const a = studyOn(now);
+      if (!on && step == null && item.day === now && cheered !== now && a.length && a.every(x => x.done)) { cheered = now; keep.set('cheered', now); toast('오늘 공부를 다 했어요!', null, true); }
+    }, 240); // the tick is drawn first
+  }
+  else if (d.d) { sel = d.d; draw(); }
+  else if (d.m) moveSheet(b.days.find(x => x.id === d.m));
+  else if (d.go) { openWeek = null; location.hash = d.go; }
+  else if (d.w) { openWeek = openWeek === d.w ? '' : d.w; draw(); }
+  else if (d.s) { openSet = t.getAttribute('aria-expanded') === 'true' ? '' : d.s; draw(); }
+  else if (d.a) act(d.a);
+});
+$('main').addEventListener('submit', e => {
+  e.preventDefault();
+  const id = e.target.dataset.log, input = e.target.querySelector('input'), p = b.plans.find(p => p.id === id), page = +input.value.trim();
+  if (!Number.isInteger(page) || page < 1 || page > 99999 || (p.log.last && page > p.log.last)) { toast(p.log.last ? `1부터 ${p.log.last} 사이의 숫자로 적어 주세요.` : '숫자로 적어 주세요.'); return; }
+  input.value = '';
+  input.blur();
+  change({ kind: 'page', id, value: String(page) });
+  toast(`${page}${p.unit}까지 적었어요`);
+});
+addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
+addEventListener('hashchange', () => { shut(); draw(true); });
+
+function look() {
+  if (document.hidden) return;
+  const day = iso(new Date());
+  if (day !== now) { if (sel === now) sel = day; now = day; draw(); }
+  if (!renew()) sync();
+}
+document.addEventListener('visibilitychange', look);
+addEventListener('online', look);
+addEventListener('offline', mark);
+setInterval(look, 60000);
+
+comeBack();
+draw(true);
+if (said) toast(said);
+if (!(keep.get('linked') && renew())) sync();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
