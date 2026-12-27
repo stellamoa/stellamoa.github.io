@@ -15,7 +15,9 @@ header{background:var(--head);color:#fff;padding:calc(16px + env(safe-area-inset
 header h1{font-size:25px;line-height:1.2;font-weight:700}
 header p{font-size:14px;opacity:.92;margin-top:3px}
 .star{position:absolute;right:6px;top:2px;width:92px;height:92px}
-.sync{font-size:13px;display:flex;align-items:center;gap:6px;min-height:44px;margin:-13px 0 -5px;padding-inline-end:12px;opacity:.95;position:relative;z-index:1}
+.sync{font-size:13px;display:flex;align-items:center;gap:6px;min-height:44px;margin:-13px 0 -2px;padding-inline:11px 8px;position:relative;z-index:1;max-width:calc(100% - 88px);width:max-content}
+.sync::before{content:"";position:absolute;inset:7px 0;border-radius:15px;background:#ffffff2b;z-index:-1}.sync:active::before{background:#ffffff4d}
+.sync svg,.like svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .sync i{width:7px;height:7px;border-radius:9px;background:#A9EBC0}.sync.go i{background:var(--today)}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:14px}
 .week button{height:58px;border-radius:12px;text-align:center;font-size:13px;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
@@ -68,3 +70,6 @@ input{font:inherit;color:inherit;background:var(--cell);border:1px solid var(--l
 .hello header h1{font-size:27px;margin-top:8px}.hello section{display:grid;gap:12px}.hello ol{margin:0;padding-inline-start:1.3em;display:grid;gap:8px}.hello .btn{height:52px;width:100%}
 h4{margin:0 2px 8px;font-size:15px;color:var(--sub);font-weight:600}h4:not(:first-child){margin-top:18px}
 
+.guide{padding:16px 14px 14px}.guide h2{font-size:17px;font-weight:700}.guide dl{margin:12px 0 14px;display:grid;gap:12px}.guide dl div{display:flex;gap:10px;align-items:center}.guide dt{flex:none;width:104px;display:grid;place-items:center;color:var(--sub)}.guide dt>svg{width:24px;height:24px}.guide dd{margin:0;font-size:15px}.guide .btn{width:100%}
+.guide dt>svg>path:only-child{fill:none;stroke:currentColor;stroke-linecap:round}.guide rect{fill:var(--fill)}.guide rect+path{fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.like{display:inline-flex;align-items:center;gap:3px;background:var(--fill);color:var(--on);border-radius:14px;padding:4px 6px 4px 9px;font-size:12px;white-space:nowrap}
