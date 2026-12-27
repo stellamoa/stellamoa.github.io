@@ -163,6 +163,7 @@ const STAR = '<svg viewBox="26 24 202 216" class="star" aria-hidden="true"><g tr
 const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="6"/><path d="M7 12.5l3.5 3.5L17 8.8"/></svg>';
 const YES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3"/></svg>';
+const DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>';
 const TABS = [['today', '오늘', 'M5 6.5h14v13H5zM8.5 4v4M15.5 4v4M9 13.5l2.2 2.2 4-4.2'], ['plans', '학습 계획', 'M12 5L2.5 9.5 12 14l9.5-4.5zM6.5 11.6v4.6c3 2.6 8 2.6 11 0v-4.6M21.5 9.5v5'], ['routine', '루틴', 'M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19M16 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5M8 21l-3-3 3-3']];
 
 // ---------------------------------------------------------------- the screens
@@ -179,7 +180,7 @@ const behind = () => b.days.filter(d => d.day < now && !d.done && planOf(d)).sor
 
 const box = (key, on, c, title, sub) => `<button class="chk" role="checkbox" aria-checked="${!!on}" data-k="${esc(key)}" style="--c:${color(c)}">${TICK}<span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
 const row = (d, day, name = true) => { const p = planOf(d); return `<div class="row">${box(d.id, d.done, p.color, esc(d.title), [name && p.name, day && `${md(d.day)} ${W[weekday(d.day)]}`, d.where].filter(Boolean).map(esc).join(' · '))}<button class="more" data-m="${esc(d.id)}" aria-label="${esc(d.title)} 날짜 옮기기">${MORE}</button></div>`; };
-const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span></button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
+const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span>${DOWN}</button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
 const need = () => trouble === 'sign' ? '<section><div class="box bar-need"><span>구글에 다시 연결하면 PC와 맞춰요. 체크한 것은 이 휴대폰에 남아 있어요.</span><button class="btn" data-a="sign">연결</button></div></section>'
   : trouble === 'new' ? '<section><div class="box bar-need"><span>PC의 앱이 더 새로워요. 이 화면을 새로 고쳐 주세요.</span><button class="btn" data-a="reload">새로 고침</button></div></section>'
   : noBook ? '<section><div class="box bar-need"><span>PC에서 휴대폰 화면이 꺼져 있어요. 마지막으로 받은 내용을 보여 드려요.</span></div></section>' : '';
@@ -190,12 +191,20 @@ function logRow(p) {
   return `<form class="log" data-log="${esc(p.id)}"><label for="log-${esc(p.id)}"><b style="font-weight:600">${esc(p.name)}</b><small style="display:block;font-size:14px;color:var(--sub)">${p.log.read ? `${p.log.read}${esc(p.unit)}까지 했어요` : '아직 적은 것이 없어요'}${g.all ? ` · 전체 ${g.all}${esc(p.unit)}` : ''}</small></label><input id="log-${esc(p.id)}" inputmode="numeric" autocomplete="off" placeholder="${esc(p.unit)}" aria-label="오늘 한 데까지"><button class="btn">적기</button></form>`;
 }
 
+/** Shown until it is put away, once on each phone; the sheet behind the status button brings it back. */
+const guide = () => keep.get('guide') || !(b.plans.length || b.routines.length) ? '' : `<section><div class="box guide"><h2>처음이라면 이것만 알아 두세요</h2><dl>
+  <div><dt><span class="like">PC와 같아요${DOWN}</span></dt><dd>맨 위의 이 단추를 누르면 바로 맞추거나 연결을 끊을 수 있어요.</dd></div>
+  <div><dt>${MORE}</dt><dd>공부 옆의 점 세 개를 누르면 다른 날로 옮겨요.</dd></div>
+  <div><dt>${TICK}</dt><dd>체크한 것은 PC에서 스텔라 모아가 켜져 있을 때 PC에도 반영돼요.</dd></div>
+</dl><button class="btn" data-a="known">알겠어요</button></div></section>`;
+
 function today() {
   const a = studyOn(sel), l = behind(), done = a.filter(d => d.done).length, start = add(sel, -weekday(sel)), logs = sel === now ? b.plans.filter(p => p.log) : [];
   const days = [0, 1, 2, 3, 4, 5, 6].map(i => { const s = add(start, i); return `<button data-d="${s}" aria-pressed="${s === sel}" class="${s === now ? 'now' : ''}" aria-label="${md(s)}">${W[i]}<b>${date(s).getDate()}</b><u><i style="width:${share(s) * 100}%"></i></u></button>`; }).join('');
   const rests = b.plans.flatMap(p => (p.rests ?? []).filter(r => r.day === sel).map(r => `${p.name} · ${r.text}`));
   return head(`${md(sel)} ${W[weekday(sel)]}요일`, a.length ? `공부 ${a.length}개 중 ${done}개 했어요` : '공부가 없는 날이에요',
     `<div class="week">${days}</div><div class="nav"><button data-d="${add(sel, -7)}">‹ 지난 주</button>${sel === now ? '' : `<button data-d="${now}">오늘로</button>`}<button data-d="${add(sel, 7)}">다음 주 ›</button></div>`)
+    + guide()
     + (sel === now && l.length ? `<section><div class="box"><button class="late" data-a="late" aria-expanded="${late}"><span>밀린 공부 ${l.length}개</span><span>${late ? '접기' : '보기'}</span></button>${late ? l.map(d => row(d, true)).join('') + '<div class="row" style="padding:12px 14px"><button class="btn q" data-a="pull" style="width:100%">모두 오늘로 옮기기</button></div>' : ''}</div></section>` : '')
     + (b.plans.length ? `<section><div class="t"><h2>공부</h2>${a.length ? `<span>${done}/${a.length}</span>` : ''}</div><div class="box">${a.map(d => row(d)).join('') + logs.map(logRow).join('') || `<p class="none">${rests.length ? esc(rests.join(', ')) : '이 날은 진도가 없어요.'}</p>`}</div></section>` : '')
     + routinesOn(sel).map(d => { const r = b.routines.find(r => r.id === d.plan), ex = r?.sets[d.set]?.exercises ?? []; return `<section><div class="t"><h2>${esc(d.title)}</h2><span>${d.steps.filter(Boolean).length}/${d.steps.length}</span></div><div class="box">${ex.map((e, i) => `<div class="row">${box(d.id + '/' + i, d.steps[i], r.color, `${esc(e.name)}${e.amount ? ` <span style="font-weight:400">${esc(e.amount)}</span>` : ''}`, esc(e.note))}</div>`).join('')}</div></section>`; }).join('')
@@ -259,7 +268,7 @@ function mark() {
     : n ? ['go', sent ? 'PC가 켜져 있으면 곧 반영돼요' : '보내는 중']
     : ['', checked ? 'PC와 같아요' : '확인하는 중'];
   s.className = 'sync ' + state;
-  s.lastChild.textContent = text;
+  s.querySelector('span').textContent = text;
 }
 
 function draw(top) {
@@ -320,7 +329,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; 
 
 function accountSheet() {
   const n = left().length;
-  sheet(`<h3>PC와 맞추기</h3><p>${esc(keep.get('mail') ?? '')}${n ? `<br>PC가 아직 받지 않은 것 ${n}개. PC에서 스텔라 모아가 켜지면 받아 가요.` : ''}</p><button class="btn q" data-t="now">지금 맞추기</button>${install ? '<button class="btn q" data-t="install">홈 화면에 추가</button>' : ''}<button class="btn q" data-t="leave">이 휴대폰에서 연결 끊기</button>`, act);
+  sheet(`<h3>PC와 맞추기</h3><p>${esc(keep.get('mail') ?? '')}${n ? `<br>PC가 아직 받지 않은 것 ${n}개. PC에서 스텔라 모아가 켜지면 받아 가요.` : ''}</p><button class="btn q" data-t="now">지금 맞추기</button>${install ? '<button class="btn q" data-t="install">홈 화면에 추가</button>' : ''}${keep.get('guide') ? '<button class="btn q" data-t="guide">쓰는 법 다시 보기</button>' : ''}<button class="btn q" data-t="leave">이 휴대폰에서 연결 끊기</button>`, act);
 }
 
 function act(a) {
@@ -330,13 +339,15 @@ function act(a) {
   else if (a === 'now') { if (!pass()) act('sign'); else sync(); }
   else if (a === 'install') { install?.prompt(); install = null; }
   else if (a === 'account') accountSheet();
+  else if (a === 'known') { keep.set('guide', true); draw(); }
+  else if (a === 'guide') { keep.set('guide', null); sel = now; if (view() === 'today') draw(true); else location.hash = 'today'; }
   else if (a === 'late') { late = !late; draw(); }
   else if (a === 'pull') move(behind(), now);
   else if (a === 'leave') {
     const n = left().length;
     sheet(`<h3>연결을 끊을까요?</h3><p>${n ? `PC가 아직 받지 않은 ${n}개는 반영되지 않을 수 있어요. ` : ''}이 휴대폰에 받아 둔 내용만 지워요. PC의 계획과 기록은 그대로 있어요.</p><button class="btn q" data-t="gone">연결 끊기</button>`, () => {
       // Not taken back at Google: that would sign the PC out as well.
-      for (const k of ['pass', 'linked', 'ask', 'mail', 'book', 'tag', 'nobook', 'changes', 'sent', 'tried', 'cheered']) keep.set(k, null);
+      for (const k of ['pass', 'linked', 'ask', 'mail', 'book', 'tag', 'nobook', 'changes', 'sent', 'tried', 'cheered', 'guide']) keep.set(k, null);
       book = tag = trouble = null; noBook = false; location.hash = 'today'; draw(true);
     });
   }
