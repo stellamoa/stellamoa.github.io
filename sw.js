@@ -1,5 +1,5 @@
 // Keeps the page itself on the phone, so it opens without the internet. The study data is not kept here.
-const NAME = 'stellamoa-m-7';
+const NAME = 'stellamoa-m-8';
 const FILES = ['./', 'app.css', 'app.js', 'book.js', 'config.js', 'manifest.webmanifest', 'icon-192.png',
   'Pretendard-Regular.subset.woff2', 'Pretendard-SemiBold.subset.woff2', 'Pretendard-Bold.subset.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

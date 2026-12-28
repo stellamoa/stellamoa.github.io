@@ -1,4 +1,4 @@
-import { laidOver, waiting, iso, date, add, weekday, monday, progress, tableOn, columnOn, lessons, standing, minutes, counts, daysTo, dday, occurrences, isOver, overdue, weeksOf, monthBy } from './book.js';
+import { laidOver, waiting, iso, date, add, weekday, monday, progress, tableOn, columnOn, lessons, standing, minutes, counts, daysTo, dday, occurrences, isOver, overdue, weeksOf, monthBy, filled } from './book.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -279,19 +279,21 @@ const guide = () => keep.get('guide') || !(b.plans.length || b.routines.length) 
 const itemsOn = s => occurrences(b, s, s);
 const eventsOn = s => itemsOn(s).filter(o => o.item.kind !== 'todo');
 const todosOn = s => itemsOn(s).filter(o => o.item.kind === 'todo');
+/** One appearance on the screen; what was changed here may still go by the repeating item it came from. */
+const keyOf = o => `${o.item.id}@${o.day}@${o.item.was ?? ''}`;
 const title = o => esc(o.item.title || '제목 없음');
 const span = o => `${md(o.day)}~${o.last.slice(0, 7) === o.day.slice(0, 7) ? `${date(o.last).getDate()}일` : md(o.last)}`;
 
 function event(o) {
   const i = o.item, first = sel === o.day, last = sel === o.last, [from, to] = !i.start || (!first && !last) ? ['종일', ''] : first ? [i.start, last ? i.end ?? '' : ''] : ['', i.end];
   const sub = [o.last > o.day && span(o), i.place].filter(Boolean).map(esc).join(' · ');
-  return `<button class="ev ${isOver(o, now, clock()) ? 'past' : ''}" data-e="${esc(i.id)}/${o.day}" style="--c:${color(i.color)}"><time>${from ? `<b>${esc(from)}</b>` : ''}${to ? `${from ? '' : '~'}${esc(to)}` : ''}</time><i></i><span><strong>${title(o)}</strong>${sub ? `<small>${sub}</small>` : ''}</span>${icon('next', 'ch')}</button>`;
+  return `<button class="ev ${isOver(o, now, clock()) ? 'past' : ''}" data-e="${esc(keyOf(o))}" style="--c:${color(i.color)}"><time>${from ? `<b>${esc(from)}</b>` : ''}${to ? `${from ? '' : '~'}${esc(to)}` : ''}</time><i></i><span><strong>${title(o)}</strong>${sub ? `<small>${sub}</small>` : ''}</span>${icon('next', 'ch')}</button>`;
 }
 
 function todo(o, day) {
-  const i = o.item, sub = [day && `${md(o.day)} ${W[weekday(o.day)]}`, i.start && `${i.start}까지`, i.place, (i.note ?? '').split('\n')[0]].filter(Boolean).map(esc).join(' · ');
-  const tick = i.readOnly ? `<div class="chk">${TICK}<span><b>${title(o)}</b>${sub ? `<small>${sub}</small>` : ''}</span></div>` : box(i.id + '@' + o.day, i.done, i.color, title(o), sub);
-  return `<div class="row todo">${tick}<button class="more" data-e="${esc(i.id)}/${o.day}" aria-label="${title(o)} 자세히 보기">${icon('next', 'ch')}</button></div>`;
+  const i = o.item, sub = [day && `${md(o.day)} ${W[weekday(o.day)]}`, i.start && (i.end ? `${i.start}~${i.end}` : `${i.start}까지`), i.place, (i.note ?? '').split('\n')[0]].filter(Boolean).map(esc).join(' · ');
+  const tick = i.readOnly ? `<div class="chk">${TICK}<span><b>${title(o)}</b>${sub ? `<small>${sub}</small>` : ''}</span></div>` : box(keyOf(o), i.done, i.color, title(o), sub);
+  return `<div class="row todo">${tick}<button class="more" data-e="${esc(keyOf(o))}" aria-label="${title(o)} 자세히 보기">${icon('next', 'ch')}</button></div>`;
 }
 
 const plus = (kind, what) => inRange(sel) ? `<button class="plus" data-n="${kind}" aria-label="${what} 추가">${PLUS}</button>` : '';
@@ -432,12 +434,12 @@ function move(list, to) {
 }
 
 let opener;
-function sheet(html, act) {
+function sheet(html, act, no = '닫기') {
   const s = $('sheet');
   opener = document.activeElement;
-  s.innerHTML = `<div>${html}<button class="btn" data-t="close">닫기</button></div>`;
+  s.innerHTML = `<div>${html}<button class="btn${no === '취소' ? ' q' : ''}" data-t="close">${no}</button></div>`;
   s.hidden = false;
-  s.querySelector('button').focus();
+  s.querySelector(s.querySelector('.bad') ? '[data-t=close]' : 'button').focus(); // never on what removes something
   s.onclick = e => {
     const t = e.target.closest('[data-t]')?.dataset.t;
     if (!t && e.target !== s) return;
@@ -455,50 +457,97 @@ function moveSheet(d) {
 }
 
 // ---- an event or a to-do: looking at it, and adding one
-const found = key => { const [id, day] = key.split('/'), o = occurrences(b, day, day).find(o => o.item.id === id && o.day === day); return o; };
+const found = key => { const day = key.split('@')[1]; return occurrences(b, day, day).find(o => keyOf(o) === key); };
+/** How a change names it. */
+const named = o => ({ id: o.item.id, day: o.item.was ?? o.day, ...(o.item.was ? { scope: 'one' } : {}) });
 
 function itemSheet(o) {
   const i = o.item, line = (name, text) => text ? `<div><b>${name}</b><span>${esc(text)}</span></div>` : '';
   const when = `${md(o.day)} ${W[weekday(o.day)]}요일`, until = o.last > o.day ? `${md(o.last)} ${W[weekday(o.last)]}요일` : '';
   const time = !i.start ? when + (until ? ` ~ ${until}` : i.kind === 'event' ? ' 종일' : '') : `${when} ${i.start}${i.kind === 'todo' ? '까지' : i.end ? `~${until && until + ' '}${i.end}` : ''}`;
-  sheet(`<h3>${title(o)}</h3><div class="info">${line(i.kind === 'event' ? '시간' : '날짜', time)}${line('장소', i.place)}${line('메모', i.note)}</div>${i.waiting ? '<p>PC가 아직 받지 않았어요. PC에서 스텔라 모아가 켜지면 받아 가요.</p><button class="btn q" data-t="drop">추가 취소</button>' : ''}`,
-    a => { if (a === 'drop') drop(i.id); });
+  const why = i.kind === 'day' ? '기념일은 PC에서 고쳐요.' : i.readOnly ? '받아 보기만 하는 캘린더의 일정이라 고칠 수 없어요.' : '';
+  const more = b.edits && !why ? '<div class="two"><button class="btn q" data-t="edit">수정</button><button class="btn q bad" data-t="drop">삭제</button></div>' : i.waiting ? '<button class="btn q" data-t="drop">추가 취소</button>' : '';
+  sheet(`<h3>${title(o)}</h3><div class="info">${line(i.kind === 'event' ? '시간' : '날짜', time)}${line('장소', i.place)}${line('메모', i.note)}</div>${i.waiting ? '<p>PC가 아직 받지 않았어요. PC에서 스텔라 모아가 켜지면 받아 가요.</p>' : b.edits && why ? `<p>${why}</p>` : ''}${more}`,
+    a => { if (a === 'edit') editSheet(o); else if (a === 'drop' && !b.edits) drop(i.id); else if (a === 'drop') dropSheet(o); });
 }
 function drop(id) { change({ kind: 'drop', id }); toast('추가를 취소했어요'); }
 
-function addSheet(kind) {
+function dropSheet(o) {
+  const rep = o.item.repeat, gone = scope => { change({ kind: 'drop', ...named(o), ...(scope ? { scope } : {}) }); toast('삭제했어요'); };
+  sheet(`<h3>${rep ? '반복하는 ' : ''}${o.item.kind === 'todo' ? '할 일' : '일정'}을 삭제할까요?</h3><p>${title(o)} · ${md(o.day)}<br>${o.item.waiting ? 'PC에도 들어가지 않아요.' : 'PC에서도 삭제돼요.' + (rep ? '' : ' PC의 휴지통에 30일 동안 남아 있어요.')}</p>`
+    + (rep ? '<button class="btn q bad" data-t="one">이 날만 삭제</button><button class="btn q bad" data-t="following">이 날부터 모두 삭제</button><button class="btn q bad" data-t="all">지난 것까지 모두 삭제</button>' : '<button class="btn bad" data-t="gone">삭제</button>'),
+    a => gone(a === 'gone' ? null : a), '취소');
+}
+
+function editSheet(o) {
+  if (!o.item.repeat) { fillSheet(o.item.kind, o); return; }
+  sheet(`<h3>어디까지 고칠까요?</h3><p>${title(o)} · 반복하는 ${o.item.kind === 'todo' ? '할 일' : '일정'}이에요.</p><button class="btn q" data-t="one">이 날만 수정</button><button class="btn q" data-t="all">지난 것까지 모두 수정</button>`,
+    scope => fillSheet(o.item.kind, o, scope), '취소');
+}
+
+/** Adds an event or a to-do; with o it changes that one. scope: which days of a repeating one, "one" or "all". */
+function fillSheet(kind, o, scope) {
   const isEvent = kind === 'event', later = (t, n) => { const m = (minutes(t) + n) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
-  const field = (id, name, attr) => `<label>${name}<input id="${id}" name="${id}" ${attr}></label>`;
-  form(`<h3>${isEvent ? '일정' : '할 일'} 추가</h3>${field('what', isEvent ? '무슨 일정인가요?' : '무엇을 할까요?', 'maxlength="200" autocomplete="off" enterkeyhint="done"')}${field('day', '날짜', `type="date" value="${sel}" min="${b.from}" max="${b.until}" required`)}`
-    + (isEvent ? `<div class="two">${field('start', '시작', 'type="time"')}${field('end', '끝', 'type="time"')}</div>${field('place', '장소', 'maxlength="200" autocomplete="off"')}<p class="hint">시간을 비우면 종일 일정이 돼요.</p>` : field('start', '몇 시까지', 'type="time"') + '<p class="hint">시간은 비워도 돼요.</p>'),
+  const old = o ? filled(o) : { title: '', place: '', note: '', day: sel, last: sel }, ends = isEvent || !!old.end, long = !!o && o.last > o.day, whole = scope === 'all';
+  const field = (id, name, attr, value = '') => `<label>${name}<input id="${id}" name="${id}" ${attr} value="${esc(value)}"></label>`, text = 'maxlength="500" autocomplete="off"';
+  const min = old.day < b.from ? old.day : b.from, max = old.last > b.until ? old.last : b.until, dates = `type="date" min="${min}" max="${max}"`;
+  form(`<h3>${isEvent ? '일정' : '할 일'} ${o ? '수정' : '추가'}</h3>${field('what', isEvent ? '무슨 일정인가요?' : '무엇을 할까요?', text + ' enterkeyhint="done"', old.title)}`
+    + (whole ? '' : long ? `<div class="two">${field('day', '시작하는 날', dates, old.day)}${field('last', '끝나는 날', dates, old.last)}</div>` : field('day', '날짜', dates, old.day))
+    + (ends ? `<div class="two">${field('start', '시작', 'type="time"', old.start)}${field('end', '끝', 'type="time"', old.end)}</div>` : field('start', '몇 시까지', 'type="time"', old.start))
+    + (isEvent || old.place ? field('place', '장소', text, old.place) : '')
+    + (o && !o.item.cut ? `<label>메모<textarea name="note" rows="2" maxlength="5000">${esc(old.note)}</textarea></label>` : '')
+    + `<p class="hint">${isEvent ? '시간을 비우면 종일 일정이 돼요.' : '시간은 비워도 돼요.'}${o?.item.cut ? ' 메모는 길어서 PC에서 고쳐요.' : ''}</p>`, o ? '저장' : '추가',
   f => {
-    const v = name => f.elements[name]?.value.trim() || undefined, what = v('what'), day = v('day');
+    const v = name => f.elements[name]?.value.trim() || undefined, what = v('what'), start = v('start');
+    const day = whole ? old.day : v('day');
     if (!what) return ['what', '제목을 적어 주세요.'];
-    if (!day || !inRange(day)) return ['day', `${md(b.from)}부터 ${+b.until.slice(0, 4)}년 ${md(b.until)} 사이의 날짜로 골라 주세요.`];
-    if (v('end') && !v('start')) return ['start', '시작 시간도 골라 주세요.'];
-    if (v('end') && v('end') === v('start')) return ['end', '끝나는 시간을 시작과 다르게 골라 주세요.'];
-    const id = crypto.randomUUID().replaceAll('-', '');
-    sel = day;
-    if (month) month = day.slice(0, 7);
-    change({ kind: 'add', id, value: what, type: kind, day, start: v('start'), end: v('start') && isEvent ? v('end') ?? later(v('start'), 60) : undefined, place: v('place') });
-    toast(`${day === now ? '오늘' : md(day)} ${isEvent ? '일정' : '할 일'}에 추가했어요`, () => drop(id));
+    if (!day || day < min || day > max) return ['day', `${md(min)}부터 ${+max.slice(0, 4)}년 ${md(max)} 사이의 날짜로 골라 주세요.`];
+    if (v('end') && !start) return ['start', '시작 시간도 골라 주세요.'];
+    // An end left empty: an hour, unless it had none before either
+    const end = !start ? undefined : v('end') ?? (isEvent && !(old.start && !old.end) ? later(start, 60) : undefined);
+    let last = long && !whole ? v('last') : whole && long ? old.last : day;
+    if (!last) return ['last', '끝나는 날을 골라 주세요.'];
+    if (!long && end && minutes(end) <= minutes(start)) { if (end === start) return ['end', '끝나는 시간을 시작과 다르게 골라 주세요.']; last = add(day, 1); } // past midnight
+    if (last < day) return ['last', '끝나는 날이 시작하는 날보다 빨라요.'];
+    if (last === day && end && minutes(end) <= minutes(start)) return ['end', '끝나는 시간이 시작보다 빨라요.'];
+    if (!start && old.end === '00:00' && last === old.last && last > day) last = add(last, -1); // it ended at the midnight before that day
+
+    if (!whole) { sel = day; if (month) month = inRange(day) ? day.slice(0, 7) : month; }
+    if (!o) {
+      const id = crypto.randomUUID().replaceAll('-', '');
+      change({ kind: 'add', id, value: what, type: kind, day, start, end, place: v('place') });
+      toast(`${day === now ? '오늘' : md(day)} ${isEvent ? '일정' : '할 일'}에 추가했어요`, () => drop(id));
+      return;
+    }
+    const to = {}, was = {}, differs = (name, value) => { if (value !== old[name]) { to[name] = value; was[name] = old[name]; } };
+    differs('title', what);
+    if (f.elements.place) differs('place', v('place') ?? '');
+    if (f.elements.note) differs('note', v('note') ?? '');
+    const when = { day, last, start, end };
+    if (['day', 'last', 'start', 'end'].some(k => when[k] !== old[k])) { Object.assign(to, when); for (const k in when) was[k] = old[k]; }
+    if (!Object.keys(to).length) return;
+    const name = { ...named(o), ...(scope ? { scope } : {}) };
+    change({ kind: 'edit', ...name, to, old: was });
+    toast('고쳤어요', () => { if (!whole && to.day) sel = old.day; change({ kind: 'edit', ...name, to: was, old: to }); });
   });
-  if (isEvent) {
-    const f = $('sheet').querySelector('form'), [s, e] = [f.elements.start, f.elements.end];
-    let own = false; // the end was chosen by hand
-    e.addEventListener('input', () => { own = !!e.value; });
-    s.addEventListener('input', () => { if (!own) e.value = s.value ? later(s.value, 60) : ''; });
+  const f = $('sheet').querySelector('form').elements;
+  if (f.day && f.last) { let from = old.day; f.day.addEventListener('change', () => { if (f.day.value && f.last.value) { f.last.value = add(f.last.value, daysTo(f.day.value, from)); from = f.day.value; } }); }
+  if (isEvent && !long) {
+    let own = false, length = old.end ? (minutes(old.end) - minutes(old.start) + 1440) % 1440 || 60 : 60; // until the end is chosen by hand it moves along
+    f.end.addEventListener('input', () => { own = !!f.end.value; });
+    f.start.addEventListener('input', () => { if (!own && !(old.start && !old.end)) f.end.value = f.start.value ? later(f.start.value, length) : ''; });
   }
 }
 
 /** A sheet that is filled in. done gives back [field, what is wrong], or nothing when it is fine. */
-function form(html, done) {
-  const s = $('sheet');
+function form(html, yes, done) {
+  const s = $('sheet'), written = () => [...s.querySelectorAll('input,textarea')].map(x => x.value).join('\n');
   opener = document.activeElement;
-  s.innerHTML = `<div><form novalidate>${html}<p class="wrong" role="alert"></p><div class="two"><button type="button" class="btn q" data-t="close">취소</button><button class="btn">추가</button></div></form></div>`;
+  s.innerHTML = `<div><form novalidate>${html}<p class="wrong" role="alert"></p><div class="two"><button type="button" class="btn q" data-t="close">취소</button><button class="btn">${yes}</button></div></form></div>`;
   s.hidden = false;
   s.onchange = null;
-  s.onclick = e => { if (e.target.closest('[data-t]') || (e.target === s && !s.querySelector('input').value)) shut(); }; // a tap beside it does not throw away what was written
+  s.onclick = e => { if (e.target.closest('[data-t]') || (e.target === s && written() === blank)) shut(); }; // a tap beside it does not throw away what was written
+  const blank = written();
   s.querySelector('form').onsubmit = e => {
     e.preventDefault();
     const bad = done(e.target);
@@ -546,11 +595,11 @@ $('main').addEventListener('click', e => {
   const d = t.dataset;
   if (d.k) {
     if (d.k.includes('@')) {
-      const [id, day] = d.k.split('@'), on = t.getAttribute('aria-checked') === 'true';
-      if (d.busy) return;
+      const o = found(d.k), on = t.getAttribute('aria-checked') === 'true';
+      if (!o || d.busy) return;
       d.busy = 1;
       t.setAttribute('aria-checked', !on);
-      setTimeout(() => change({ kind: 'done', id, day, value: on ? '0' : '1', was: on ? '1' : '0' }), 240);
+      setTimeout(() => change({ kind: 'done', ...named(o), value: on ? '0' : '1', was: on ? '1' : '0' }), 240);
       return;
     }
     const [id, step] = d.k.split('/'), item = b.days.find(x => x.id === id), on = t.getAttribute('aria-checked') === 'true';
@@ -567,7 +616,7 @@ $('main').addEventListener('click', e => {
   }
   else if (d.d) { sel = d.d; if (month && inRange(sel)) month = sel.slice(0, 7); draw(); $('main').querySelector(`[data-d="${sel}"]`)?.focus({ preventScroll: true }); }
   else if (d.j) { month = d.j; draw(); $('main').querySelector(`.month .${t.classList.contains('prev') ? 'prev' : 'next'}`)?.focus({ preventScroll: true }); }
-  else if (d.n) addSheet(d.n);
+  else if (d.n) fillSheet(d.n);
   else if (d.e) { const o = found(d.e); if (o) itemSheet(o); }
   else if (d.m) moveSheet(b.days.find(x => x.id === d.m));
   else if (d.go) { openWeek = null; location.hash = d.go; }
