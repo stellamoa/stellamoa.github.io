@@ -104,3 +104,5 @@ button.go b,button.go small{white-space:nowrap;overflow:hidden;text-overflow:ell
 .days button span{display:flex;gap:3px;height:6px;align-items:center}.days i{width:6px;height:6px;border-radius:6px;background:var(--c)}.days em{font:700 11px/6px Pretendard,sans-serif;color:var(--sub)}
 #sheet form{display:grid;gap:12px}#sheet label{display:grid;gap:5px;font-size:14px;color:var(--sub)}#sheet label input{font-size:16px;color:var(--ink)}#sheet form p{margin:0;padding:0}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}#sheet .wrong{color:var(--red);font-weight:600}.wrong:empty{display:none}
 input[type=date],input[type=time]{appearance:none;-webkit-appearance:none;min-width:0}
+textarea{font:16px/1.45 Pretendard,"Noto Sans KR",sans-serif;color:var(--ink);background:var(--cell);border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%;resize:vertical;min-height:70px}
+.btn.bad{background:light-dark(#C22F45,#FF9A9A);color:light-dark(#fff,#10131F)}.btn.q.bad{background:var(--cell);color:var(--red)}

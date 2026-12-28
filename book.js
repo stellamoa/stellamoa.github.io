@@ -18,25 +18,65 @@ export function laidOver(book, changes) {
   return b;
 }
 
+const isRepeat = i => i.repeat ?? i.on.length > 1; // not told by PCs before 0.51
+
+/** items: by id, and by id/day for a day of a repeating item that went its own way. */
 function overItem(b, items, c) {
   const i = items.get(c.id);
-  if (c.kind === 'add' && !i) {
-    const span = c.end && minutes(c.end) <= minutes(c.start) && minutes(c.end) > 0 ? 1 : 0; // past midnight
-    const made = { id: c.id, kind: c.type, title: c.value, color: c.type === 'todo' ? '#2FA67A' : '#5B8DEF', start: c.start, end: c.end, place: c.place, span, on: [c.day], done: false, waiting: true };
+  if (c.kind === 'add') {
+    if (i) return;
+    const made = { id: c.id, kind: c.type, title: c.value, color: c.type === 'todo' ? '#2FA67A' : '#5B8DEF', place: c.place, done: false, repeat: false, waiting: true, on: [c.day] };
+    put(made, { day: c.day, last: c.end && minutes(c.end) <= minutes(c.start) ? add(c.day, 1) : c.day, start: c.start, end: c.end });
     b.items.push(made);
     items.set(c.id, made);
+    return;
   }
-  else if (c.kind === 'drop' && i) { b.items = b.items.filter(x => x !== i); items.delete(c.id); }
-  else if (c.kind === 'done' && i?.on.includes(c.day)) {
-    const on = c.value === '1', one = c.id + '/' + c.day;
-    if (i.on.length === 1) { i.done = on; return; }
-    // One day of a repeating to-do goes its own way; the PC makes it an item of its own as well.
-    i.on = i.on.filter(d => d !== c.day);
-    const own = { ...i, on: [c.day], done: on };
-    b.items.push(own);
-    items.set(one, own);
+  const remove = (x, key) => { b.items = b.items.filter(y => y !== x); items.delete(key); };
+  const key = c.id + '/' + c.day, own = items.get(key);
+  if (own && !(c.scope === 'all' || c.scope === 'following')) {
+    if (c.kind === 'drop') remove(own, key); else alter(own, c);
+    return;
   }
-  else if (c.kind === 'done' && items.has(c.id + '/' + c.day)) items.get(c.id + '/' + c.day).done = c.value === '1';
+  if (!i) return;
+  if (!isRepeat(i) || c.scope === 'all') {
+    if (c.kind === 'drop') remove(i, c.id);
+    else if (c.kind === 'edit' && isRepeat(i)) { const on = i.on; alter(i, c); i.on = on; }
+    else alter(i, c);
+    return;
+  }
+  if (c.kind === 'drop' && c.scope === 'following') { i.on = i.on.filter(d => d < c.day); return; }
+  if (!i.on.includes(c.day)) return;
+  // One day of a repeating item goes its own way; the PC makes it an item of its own as well. Until this phone has it from
+  // there, it is still called by the repeating item's id and the day it was on.
+  i.on = i.on.filter(d => d !== c.day);
+  if (c.kind === 'drop') return;
+  const one = { ...i, on: [c.day], repeat: false, was: c.day };
+  alter(one, c);
+  b.items.push(one);
+  items.set(key, one);
+}
+
+function alter(i, c) {
+  if (c.kind === 'done') i.done = c.value === '1';
+  if (c.kind !== 'edit') return;
+  const { title, place, note, day } = c.to;
+  if (title) i.title = title;
+  if (place != null) i.place = place;
+  if (note != null) i.note = note;
+  if (day) put(i, c.to);
+}
+
+/** Its days and times, as they are filled in: an end at midnight is on the day after the last one it shows on. */
+function put(i, { day, last, start, end }) {
+  Object.assign(i, { on: [day], start, end });
+  i.span = Math.max(0, daysTo(last ?? day, day) - (start && end && minutes(end) === 0 && last > day ? 1 : 0));
+}
+
+const clock = t => t?.padStart(5, '0'); // "9:00" from the PC, "09:00" in a field
+/** What a form about it is filled with, and what the PC compares with its own. */
+export function filled(o) {
+  const i = o.item, end = i.start && i.end ? clock(i.end) : undefined;
+  return { title: i.title, place: i.place ?? '', note: i.note ?? '', day: o.day, last: end === '00:00' ? add(o.last, 1) : o.last, start: clock(i.start), end };
 }
 
 /** The changes the PC has not taken in yet. */
