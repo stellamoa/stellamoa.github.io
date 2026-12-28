@@ -107,8 +107,32 @@ async function put(id, name, body) {
 }
 
 let book = keep.get('book'), tag = keep.get('tag'), noBook = keep.get('nobook', false), busy = false, again = false, trouble = null, checked = 0;
+let stranger = null; // the account signed in to, when it is not the one the book kept here came from
 const changes = () => keep.get('changes', []);
 const left = () => waiting(changes(), book, device);
+
+/** Every file in the hidden folder. Google may give them in pieces, even an empty one first. */
+async function list() {
+  const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '100', orderBy: 'createdTime', fields: 'nextPageToken,files(id,name,version,md5Checksum)' }), files = [];
+  do {
+    const part = await (await ask(FILES + '?' + q)).json();
+    files.push(...part.files ?? []);
+    q.set('pageToken', part.nextPageToken ?? '');
+  } while (q.get('pageToken'));
+  return files;
+}
+
+/** Whose Drive the pass is for, asked once for each pass. In a browser with several accounts it can be another one than before. */
+async function whose() {
+  const p = keep.get('pass');
+  if (p && !p.mail) {
+    const who = await ask('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)').then(r => r.json()).catch(e => { if (e instanceof NeedSignIn) throw e; });
+    if (!who?.user?.emailAddress) return null; // asked again next time; the rest goes on
+    p.mail = who.user.emailAddress;
+    keep.set('pass', p);
+  }
+  return p?.mail ?? null;
+}
 
 async function sync() {
   if (busy) { again = true; return; }
@@ -117,10 +141,18 @@ async function sync() {
   mark();
   let drawn = false;
   try {
-    const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '100', orderBy: 'createdTime', fields: 'files(id,name,version,md5Checksum)' });
-    const files = (await (await ask(FILES + '?' + q)).json()).files ?? [];
+    const account = await whose(), files = await list();
     const theirs = files.find(f => f.name === 'book.json'), ours = files.find(f => f.name === `phone-${device}.json`);
     const now = theirs ? theirs.id + ':' + (theirs.md5Checksum ?? theirs.version) : null;
+    const moved = account && keep.get('mail') && account !== keep.get('mail');
+    if (moved && !theirs && book) {
+      // Another account, and no PC writes there: what is kept here stays, and nothing is sent to the wrong Drive.
+      stranger = account;
+      throw new Error('account');
+    }
+    stranger = null;
+    if (moved) keep.set('changes', null); // they were for the other account's PC
+    if (account) keep.set('mail', account);
     if (theirs && (now !== tag || !book)) {
       const b = await (await ask(`${FILES}/${encodeURIComponent(theirs.id)}?alt=media`)).json();
       if (b.version > 1) throw new Error('new');
@@ -131,21 +163,17 @@ async function sync() {
       keep.set('changes', left()); // the rest is in the book now
       drawn = true;
     }
-    if (noBook !== !theirs) { noBook = !theirs; keep.set('nobook', noBook); drawn = true; }
+    if (noBook !== !theirs || (noBook && !checked)) { noBook = !theirs; keep.set('nobook', noBook); drawn = true; }
     // Written once more after the PC has taken everything in, to leave the file empty.
     const mine = left(), top = mine.at(-1)?.n ?? 0;
     if (theirs && (mine.length || ours) && (keep.get('sent') !== top || (mine.length && !ours))) {
       await put(ours?.id, `phone-${device}.json`, { device, changes: mine });
       keep.set('sent', top);
     }
-    if (!keep.get('mail')) {
-      const who = await ask('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)').then(r => r.json()).catch(() => null);
-      if (who?.user?.emailAddress) keep.set('mail', who.user.emailAddress);
-    }
     trouble = null;
     checked = Date.now();
   } catch (e) {
-    trouble = e instanceof NeedSignIn ? 'sign' : e.message === 'new' ? 'new' : 'net';
+    trouble = e instanceof NeedSignIn ? 'sign' : e.message === 'new' ? 'new' : e.message === 'account' ? 'account' : 'net';
     drawn = true;
   }
   busy = false;
@@ -205,7 +233,8 @@ const row = (d, day, name = true) => { const p = planOf(d); return `<div class="
 const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span>${DOWN}</button><button class="help" data-a="guide" aria-label="쓰는 법 보기"><span>?</span></button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
 const need = () => trouble === 'sign' ? '<section><div class="box bar-need"><span>구글에 다시 연결하면 PC와 맞춰요. 체크한 것은 이 휴대폰에 남아 있어요.</span><button class="btn" data-a="sign">연결</button></div></section>'
   : trouble === 'new' ? '<section><div class="box bar-need"><span>PC의 앱이 더 새로워요. 이 화면을 새로 고쳐 주세요.</span><button class="btn" data-a="reload">새로 고침</button></div></section>'
-  : noBook ? '<section><div class="box bar-need"><span>PC에서 휴대폰 화면이 꺼져 있어요. 마지막으로 받은 내용을 보여 드려요.</span></div></section>' : '';
+  : trouble === 'account' ? `<section><div class="box bar-need"><span>다른 구글 계정(${esc(stranger)})으로 연결되어 있어요. ${esc(keep.get('mail'))} 계정으로 다시 연결해 주세요.</span><button class="btn" data-a="other">연결</button></div></section>`
+  : noBook && checked ? `<section><div class="box bar-need"><span>${keep.get('pass')?.mail ? esc(keep.get('pass').mail) + ' 계정에 ' : ''}PC에서 올린 내용이 없어요. PC에서 이 계정의 휴대폰 화면이 켜져 있는지 확인해 주세요.</span><button class="btn" data-a="other">다른 계정</button></div></section>` : '';
 const share = s => { const a = [...studyOn(s), ...routinesOn(s), ...todosOn(s).map(o => o.item)]; return a.length ? a.filter(d => d.done).length / a.length : 0; };
 
 function logRow(p) {
@@ -391,6 +420,8 @@ function mark() {
   if (!s) return;
   const n = left().length, sent = keep.get('sent') === changes().at(-1)?.n;
   const [state, text] = trouble === 'sign' ? ['bad', '구글 연결이 필요해요']
+    : trouble === 'account' ? ['bad', '다른 계정이에요']
+    : noBook && checked ? ['bad', n ? '아직 보내지 못했어요' : 'PC 내용이 없어요']
     : busy && n && !sent ? ['wait', '보내는 중']
     : trouble === 'net' || !navigator.onLine ? ['bad', n && !sent ? '인터넷이 되면 보낼게요' : '인터넷에 연결되지 않았어요']
     : n ? ['wait', sent ? 'PC가 켜져 있으면 곧 반영돼요' : '보내는 중']
@@ -563,7 +594,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; 
 
 function accountSheet() {
   const n = left().length;
-  sheet(`<h3>PC와 맞추기</h3><p>${esc(keep.get('mail') ?? '')}${n ? `<br>PC가 아직 받지 않은 것 ${n}개. PC에서 스텔라 모아가 켜지면 받아 가요.` : ''}</p><button class="btn q" data-t="now">지금 맞추기</button>${install ? '<button class="btn q" data-t="install">홈 화면에 추가</button>' : ''}<button class="btn q" data-t="leave">이 휴대폰에서 연결 끊기</button>`, act);
+  sheet(`<h3>PC와 맞추기</h3><p>${esc(stranger ?? keep.get('mail') ?? '')}${n ? `<br>PC가 아직 받지 않은 것 ${n}개. PC에서 스텔라 모아가 켜지면 받아 가요.` : ''}</p><button class="btn q" data-t="now">지금 맞추기</button>${install ? '<button class="btn q" data-t="install">홈 화면에 추가</button>' : ''}<button class="btn q" data-t="leave">이 휴대폰에서 연결 끊기</button>`, act);
 }
 
 function act(a) {
@@ -584,7 +615,7 @@ function act(a) {
     sheet(`<h3>연결을 끊을까요?</h3><p>${n ? `PC가 아직 받지 않은 ${n}개는 반영되지 않을 수 있어요. ` : ''}이 휴대폰에 받아 둔 내용만 지워요. PC의 계획과 기록은 그대로 있어요.</p><button class="btn q" data-t="gone">연결 끊기</button>`, () => {
       // Not taken back at Google: that would sign the PC out as well.
       for (const k of ['pass', 'linked', 'ask', 'mail', 'book', 'tag', 'nobook', 'changes', 'sent', 'tried', 'cheered', 'guide']) keep.set(k, null);
-      book = tag = trouble = null; noBook = false; location.hash = 'today'; draw(true);
+      book = tag = trouble = stranger = null; noBook = false; location.hash = 'today'; draw(true);
     });
   }
 }
