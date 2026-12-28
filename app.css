@@ -88,3 +88,4 @@ button.go b,button.go small{white-space:nowrap;overflow:hidden;text-overflow:ell
 .tt .c{border-radius:8px;padding:6px 1px 4px 5px;line-height:1.25;background:color-mix(in srgb,var(--c) 24%,var(--card))}.tt .c.d{background:color-mix(in srgb,var(--c) 42%,var(--card))}.tt .c.on{background:var(--fill);color:var(--on)}
 .tt .c b{display:block;font-weight:700;letter-spacing:-.4px}.tt .c small{display:block;font-size:11px;margin-top:3px;letter-spacing:-.3px;white-space:nowrap}@media(max-width:374px){.tt .c small{font-size:10px;letter-spacing:-.6px}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.fitting body{background:var(--bg)}.fitting #app{visibility:hidden}

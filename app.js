@@ -40,18 +40,26 @@ function renew() {
   return true;
 }
 
-/** Coming back from Google, Chrome on Android can lay the page out as wide as a desktop page, with everything tiny. */
+/** Coming back from Google, Chrome on Android can lay the page out as wide as a desktop page, with everything tiny.
+ *  Nothing is shown until that is put right, so that the page is not seen small first and then growing. */
 function fitWidth() {
   const wide = () => matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 620 && innerWidth > Math.max(screen.width, 320) * 1.3;
   if (!wide()) { sessionStorage.removeItem('sm.wide'); return; }
-  const old = document.querySelector('meta[name=viewport]'), fresh = old.cloneNode();
+  const root = document.documentElement, old = document.querySelector('meta[name=viewport]'), fresh = old.cloneNode(), until = Date.now() + 400;
+  root.classList.add('fitting');
   old.remove();
   document.head.append(fresh); // read again, this is usually enough
-  setTimeout(() => {
-    if (!wide() || sessionStorage.getItem('sm.wide')) return;
-    sessionStorage.setItem('sm.wide', '1'); // once: with "desktop site" chosen in the browser it stays wide
-    location.reload();
-  }, 400);
+  (function look() {
+    if (wide()) {
+      if (Date.now() < until) { setTimeout(look, 16); return; }
+      if (!sessionStorage.getItem('sm.wide')) {
+        sessionStorage.setItem('sm.wide', '1'); // once: with "desktop site" chosen in the browser it stays wide
+        location.reload();
+        return;
+      }
+    }
+    root.classList.remove('fitting');
+  })();
 }
 
 let said = null; // what to tell once the page is up
