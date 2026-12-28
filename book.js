@@ -1,13 +1,14 @@
 // What the PC wrote, with what was done on this phone laid over it. No page and no network in here, so it can be tested alone.
 // The rules match PhoneMerged in the PC app (Dalbit.Core/Planning/PhoneBook.cs).
 export function laidOver(book, changes) {
-  const b = structuredClone(book), by = new Map(b.days.map(d => [d.id, d]));
+  const b = structuredClone(book), by = new Map(b.days.map(d => [d.id, d])), items = new Map((b.items ?? []).map(i => [i.id, i]));
   for (const c of changes) {
     if (c.kind === 'page') {
       const p = b.plans.find(p => p.id === c.id);
       if (p?.log) p.log.read = Math.max(p.log.read ?? 0, +c.value);
       continue;
     }
+    if (b.items && !by.has(c.id)) { overItem(b, items, c); continue; }
     const d = by.get(c.id);
     if (!d) continue;
     if (c.kind === 'done') { d.done = c.value === '1'; if (d.steps) d.steps = d.steps.map(() => d.done); }
@@ -15,6 +16,27 @@ export function laidOver(book, changes) {
     else if (c.kind === 'move') { d.due ??= d.day; d.day = c.value; if (d.due === d.day) delete d.due; }
   }
   return b;
+}
+
+function overItem(b, items, c) {
+  const i = items.get(c.id);
+  if (c.kind === 'add' && !i) {
+    const span = c.end && minutes(c.end) <= minutes(c.start) && minutes(c.end) > 0 ? 1 : 0; // past midnight
+    const made = { id: c.id, kind: c.type, title: c.value, color: c.type === 'todo' ? '#2FA67A' : '#5B8DEF', start: c.start, end: c.end, place: c.place, span, on: [c.day], done: false, waiting: true };
+    b.items.push(made);
+    items.set(c.id, made);
+  }
+  else if (c.kind === 'drop' && i) { b.items = b.items.filter(x => x !== i); items.delete(c.id); }
+  else if (c.kind === 'done' && i?.on.includes(c.day)) {
+    const on = c.value === '1', one = c.id + '/' + c.day;
+    if (i.on.length === 1) { i.done = on; return; }
+    // One day of a repeating to-do goes its own way; the PC makes it an item of its own as well.
+    i.on = i.on.filter(d => d !== c.day);
+    const own = { ...i, on: [c.day], done: on };
+    b.items.push(own);
+    items.set(one, own);
+  }
+  else if (c.kind === 'done' && items.has(c.id + '/' + c.day)) items.get(c.id + '/' + c.day).done = c.value === '1';
 }
 
 /** The changes the PC has not taken in yet. */
@@ -60,6 +82,36 @@ export function standing(table, day, at) {
     meal: !now && meal >= 0 ? { name: table.periods[meal].meal, end: table.periods[meal + 1].start } : null,
   };
 }
+
+// ---------------------------------------------------------------- the calendar (books of PC 0.49 and later)
+
+/** Every appearance of the items that touches the days from..to: { item, day, last }, all day ones first, then by time. */
+export function occurrences(book, from, to) {
+  const list = [];
+  for (const item of book.items ?? [])
+    for (const day of item.on) {
+      if (day > to) continue;
+      const last = item.span ? add(day, item.span) : day;
+      if (last >= from) list.push({ item, day, last });
+    }
+  const time = o => o.item.start ? minutes(o.item.start) : -1;
+  return list.sort((x, y) => (!!x.item.start - !!y.item.start) || (x.item.start ? (x.day < y.day ? -1 : x.day > y.day ? 1 : 0) : 0) || time(x) - time(y) || x.item.title.localeCompare(y.item.title, 'ko'));
+}
+
+/** Over by now: only for what has a time. */
+export const isOver = (o, today, at) => !!o.item.start && (o.last < today || (o.last === today && at >= ending(o)));
+const ending = o => o.item.end ? (minutes(o.item.end) || 1440) : minutes(o.item.start) + 1;
+
+/** To-dos of days gone by that are not done. */
+export const overdue = (book, today) => occurrences(book, '0000', add(today, -1)).filter(o => o.item.kind === 'todo' && !o.item.done && o.last < today && !o.item.readOnly).sort((x, y) => x.day < y.day ? -1 : x.day > y.day ? 1 : 0);
+
+/** The weeks that show a month, Sunday first. */
+export function weeksOf(month) {
+  const first = month + '-01', start = add(first, -weekday(first)), days = [];
+  for (let d = start; d.slice(0, 7) <= month || days.length % 7; d = add(d, 1)) days.push(d);
+  return days;
+}
+export const monthBy = (month, n) => { const d = date(month + '-01'); d.setMonth(d.getMonth() + n); return iso(d).slice(0, 7); };
 
 /** What is still to come of the days counted down to: the PC may have been off since it wrote them. */
 export const counts = (book, today) => (book.counts ?? []).filter(c => (c.until ?? c.day) >= today);
