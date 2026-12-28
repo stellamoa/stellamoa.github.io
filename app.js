@@ -1,4 +1,4 @@
-import { laidOver, waiting, iso, date, add, weekday, monday, progress } from './book.js';
+import { laidOver, waiting, iso, date, add, weekday, monday, progress, tableOn, columnOn, lessons, standing, minutes, counts, daysTo, dday } from './book.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -164,6 +164,19 @@ const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" widt
 const YES = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3"/></svg>';
 const DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>';
+// Fluent UI System Icons (Microsoft, MIT), the same as in the PC app
+const ICONS = {
+  clock: 'M 10 2 a 8 8 0 1 1 0 16 8 8 0 0 1 0 -16 m 0 1 a 7 7 0 1 0 0 14 7 7 0 0 0 0 -14 m -.5 2 a .5 .5 0 0 1 .5 .41 V 10 h 2.5 a .5 .5 0 0 1 .09 1 H 9.5 a .5 .5 0 0 1 -.5 -.41 V 5.5 c 0 -.28 .22 -.5 .5 -.5',
+  dday: 'M 5.92 18 q -.38 0 -.72 -.16 -.35 -.15 -.62 -.42 A 2 2 0 0 1 4 16.08 a 6 6 0 0 1 .5 -2.3 5 5 0 0 1 1.44 -1.88 l 1.82 -1.52 q .18 -.15 .18 -.38 a .5 .5 0 0 0 -.18 -.38 L 5.94 8.09 A 5.3 5.3 0 0 1 4 3.92 q 0 -.38 .16 -.72 .15 -.35 .42 -.62 A 2 2 0 0 1 5.92 2 h 8.16 q .38 0 .72 .16 .35 .15 .62 .42 A 2 2 0 0 1 16 3.92 q 0 1.24 -.5 2.3 a 5 5 0 0 1 -1.44 1.87 l -1.82 1.53 a .5 .5 0 0 0 0 .77 l 1.82 1.5 A 5.4 5.4 0 0 1 16 16.09 q 0 .38 -.16 .72 -.15 .35 -.42 .62 a 2 2 0 0 1 -1.34 .58 z m 8.12 -1 a 1 1 0 0 0 .68 -.28 q .15 -.15 .2 -.3 .06 -.18 .08 -.38 a 4.3 4.3 0 0 0 -1.58 -3.37 l -1.82 -1.52 a 1.5 1.5 0 0 1 -.54 -1.15 1.5 1.5 0 0 1 .54 -1.16 l 1.82 -1.51 A 4.3 4.3 0 0 0 15 3.96 a 1 1 0 0 0 -.28 -.68 1 1 0 0 0 -.3 -.2 q -.17 -.06 -.38 -.08 H 5.96 a 1 1 0 0 0 -.37 .07 1 1 0 0 0 -.3 .21 q -.15 .15 -.21 .3 -.07 .18 -.08 .38 a 4.5 4.5 0 0 0 .9 2.67 q .3 .37 .68 .7 L 8.4 8.84 q .25 .21 .4 .52 a 1.5 1.5 0 0 1 -.4 1.79 l -1.82 1.52 A 4.3 4.3 0 0 0 5 16.04 q 0 .2 .07 .37 .08 .18 .21 .3 .15 .14 .3 .21 .18 .07 .38 .08 z',
+  next: 'M 7.65 4.15 c .2 -.2 .5 -.2 .7 0 l 5.49 5.46 c .21 .22 .21 .57 0 .78 l -5.49 5.47 a .5 .5 0 0 1 -.7 -.71 L 12.8 10 7.65 4.85 a .5 .5 0 0 1 0 -.7',
+  birthday: 'M 10 2 c -.77 0 -1.28 .53 -1.57 1.02 -.3 .5 -.45 1.07 -.47 1.44 -.04 .74 .07 1.39 .44 1.86 .38 .49 .96 .67 1.6 .67 s 1.22 -.2 1.6 -.7 c .37 -.47 .49 -1.11 .44 -1.83 a 4 4 0 0 0 -.47 -1.43 C 11.28 2.55 10.77 2 10 2 M 8.96 4.51 c 0 -.2 .11 -.63 .33 -.99 q .34 -.55 .7 -.54 .38 -.01 .72 .55 c .21 .37 .32 .8 .33 .98 .04 .6 -.07 .96 -.23 1.16 -.14 .18 -.38 .31 -.81 .31 -.45 0 -.69 -.12 -.82 -.3 -.15 -.18 -.26 -.54 -.22 -1.17 M 5 8 a 2 2 0 0 0 -2 2 v 6 h -.5 a .5 .5 0 0 0 0 1 h 15 a .5 .5 0 0 0 0 -1 H 17 v -6 a 2 2 0 0 0 -2 -2 z m 11 8 H 4 v -3.88 l 1.54 1.38 a 2 2 0 0 0 2.83 -.16 l .88 -1 a 1 1 0 0 1 1.5 0 l .88 1 a 2 2 0 0 0 2.83 .16 L 16 12.12 z m 0 -5.22 -2.21 1.97 a 1 1 0 0 1 -1.42 -.08 l -.87 -.99 a 2 2 0 0 0 -3 0 l -.87 1 a 1 1 0 0 1 -1.42 .07 L 4 10.78 V 10 a 1 1 0 0 1 1 -1 h 10 a 1 1 0 0 1 1 1 z',
+  wedding: 'M 7.88 1.88 a 3 3 0 0 1 4.24 0 l 6 6 a 3 3 0 0 1 0 4.24 l -6 6 a 3 3 0 0 1 -4.24 0 l -6 -6 a 3 3 0 0 1 0 -4.24 z m 3.53 .7 a 2 2 0 0 0 -2.83 0 l -6 6 a 2 2 0 0 0 0 2.83 l 6 6 a 2 2 0 0 0 2.83 0 l 6 -6 a 2 2 0 0 0 0 -2.83 z',
+  couple: 'm 10.5 16.8 6.24 -6.3 a 4.4 4.4 0 0 0 -.02 -6.19 4.3 4.3 0 0 0 -6.13 -.01 l -.6 .6 -.6 -.61 -.1 -.1 a 4.3 4.3 0 0 0 -6.03 .08 4.4 4.4 0 0 0 .02 6.2 l 6.27 6.33 c .26 .27 .69 .27 .95 0 M 11.3 5 a 3.3 3.3 0 0 1 4.71 .02 3.4 3.4 0 0 1 .02 4.78 l -6 6.06 -6.04 -6.1 a 3.4 3.4 0 0 1 -.02 -4.78 3.3 3.3 0 0 1 4.7 .01 l .97 .97 c .2 .2 .51 .2 .7 0 z',
+  memorial: 'M 16 8 c 0 1.78 -.77 3.37 -2 4.47 v 5.03 a .5 .5 0 0 1 -.75 .43 L 10 16.08 l -3.25 1.85 A .5 .5 0 0 1 6 17.5 v -5.03 A 5.98 5.98 0 0 1 10 2 a 6 6 0 0 1 6 6 m -6 6 c -1.1 0 -2.12 -.3 -3 -.8 v 3.44 l 2.75 -1.57 a .5 .5 0 0 1 .5 0 L 13 16.64 V 13.2 c -.88 .5 -1.9 .8 -3 .8 m 0 -1 a 5 5 0 1 0 0 -10 5 5 0 0 0 0 10',
+  work: 'M 11.25 2 c .97 0 1.75 .78 1.75 1.75 V 5 h 2 a 3 3 0 0 1 3 3 v 6 a 3 3 0 0 1 -3 3 H 5 a 3 3 0 0 1 -3 -2.85 V 8 a 3 3 0 0 1 3 -3 h 2 V 3.75 C 7 2.78 7.78 2 8.75 2 z M 17 11.23 c -.53 .48 -1.23 .77 -2 .77 h -4 v .5 a .5 .5 0 0 1 -.5 .5 h -1 a .5 .5 0 0 1 -.5 -.5 V 12 H 5 c -.77 0 -1.47 -.3 -2 -.77 V 14 l .01 .2 A 2 2 0 0 0 5 16 h 10 a 2 2 0 0 0 2 -2 z M 5 6 a 2 2 0 0 0 -2 2 v 1 c 0 1.1 .9 2 2 2 h 4 v -.5 c 0 -.28 .22 -.5 .5 -.5 h 1 c .28 0 .5 .22 .5 .5 v .5 h 4 a 2 2 0 0 0 2 -2 V 8 a 2 2 0 0 0 -2 -2 z m 3.75 -3 a .75 .75 0 0 0 -.75 .75 V 5 h 4 V 3.75 a .75 .75 0 0 0 -.75 -.75 z',
+  other: 'M 7.4 12.8 a 1.04 1.04 0 0 0 1.59 -.51 l .45 -1.37 a 2.3 2.3 0 0 1 1.47 -1.48 l 1.4 -.45 A 1.04 1.04 0 0 0 12.25 7 l -1.37 -.45 A 2.3 2.3 0 0 1 9.4 5.08 L 8.95 3.7 a 1 1 0 0 0 -.82 -.68 1.04 1.04 0 0 0 -1.15 .7 l -.46 1.4 a 2.3 2.3 0 0 1 -1.44 1.45 L 3.7 7 a 1.04 1.04 0 0 0 .02 1.97 l 1.37 .45 a 2.3 2.3 0 0 1 1.48 1.48 l .46 1.4 q .1 .3 .38 .5 m .08 -7.4 .53 -1.38 .44 1.37 a 3.3 3.3 0 0 0 2.12 2.12 l 1.4 .53 -1.38 .45 a 3.3 3.3 0 0 0 -2.11 2.11 l -.53 1.38 -.45 -1.38 a 3.3 3.3 0 0 0 -2.1 -2.12 L 4 7.96 5.4 7.5 a 3.4 3.4 0 0 0 2.08 -2.12 m 6.06 11.45 a .8 .8 0 0 0 1.22 -.4 l .25 -.76 a 1.1 1.1 0 0 1 .68 -.68 l .77 -.25 a .8 .8 0 0 0 -.02 -1.52 l -.77 -.25 a 1.1 1.1 0 0 1 -.68 -.68 l -.25 -.77 a .8 .8 0 0 0 -1.52 .01 l -.24 .76 a 1.1 1.1 0 0 1 -.67 .68 l -.77 .25 a .8 .8 0 0 0 0 1.52 l .77 .25 a 1.1 1.1 0 0 1 .68 .68 l .25 .77 q .09 .25 .3 .4 m -.92 -2.8 -.18 -.05 .19 -.06 a 2.1 2.1 0 0 0 1.3 -1.32 l .06 -.18 .05 .18 a 2 2 0 0 0 1.32 1.32 l .2 .06 -.18 .06 a 2 2 0 0 0 -1.32 1.32 l -.06 .18 -.06 -.18 a 2 2 0 0 0 -1.32 -1.32',
+};
+const icon = (kind, c = 'ic') => `<svg class="${c}" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[kind] ?? ICONS.other}"/></svg>`;
 const TABS = [['today', '오늘', 'M5 6.5h14v13H5zM8.5 4v4M15.5 4v4M9 13.5l2.2 2.2 4-4.2'], ['plans', '학습 계획', 'M12 5L2.5 9.5 12 14l9.5-4.5zM6.5 11.6v4.6c3 2.6 8 2.6 11 0v-4.6M21.5 9.5v5'], ['routine', '루틴', 'M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19M16 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5M8 21l-3-3 3-3']];
 
 // ---------------------------------------------------------------- the screens
@@ -172,7 +185,7 @@ const W = '일월화수목금토', md = s => { const d = date(s); return `${d.ge
 let now = iso(new Date()), sel = now, b = null; // b: the book with this phone's changes on it
 let late = false, openWeek = null, openSet = null, cheered = keep.get('cheered');
 
-const view = () => { const h = location.hash.slice(1); return /^plan-\d+$/.test(h) || h === 'plans' || h === 'routine' ? h : 'today'; };
+const view = () => { const h = location.hash.slice(1); return /^plan-\d+$/.test(h) || ['plans', 'routine', 'timetable', 'dday'].includes(h) ? h : 'today'; };
 const planOf = d => b.plans.find(p => p.id === d.plan);
 const studyOn = s => b.days.filter(d => d.day === s && planOf(d));
 const routinesOn = s => b.days.filter(d => d.day === s && d.steps);
@@ -197,6 +210,60 @@ const HOWTO = `<dl>
   <div><dt>${MORE}</dt><dd>공부 옆의 점 세 개를 누르면 다른 날로 옮겨요.</dd></div>
   <div><dt>${TICK}</dt><dd>체크한 것은 PC에서 스텔라 모아가 켜져 있을 때 PC에도 반영돼요.</dd></div>
 </dl>`;
+const back = '<button data-go="today" aria-label="오늘로 돌아가기" style="padding-inline-end:10px;height:44px">‹</button>';
+
+const clock = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const lasts = n => n < 60 ? `${n}분` : `${Math.floor(n / 60)}시간${n % 60 ? ` ${n % 60}분` : ''}`;
+/** Where the timetable stands: what is on now, how long, and what comes next. Null without a timetable. */
+function lesson() {
+  const t = tableOn(b, now);
+  if (!t || !t.columns.some(c => c.subjects.some(Boolean))) return null;
+  const at = clock(), s = standing(t, now, at), next = s.next && `다음은 ${s.next.from + 1}교시 ${s.next.name}`;
+  if (s.now) return [`지금 ${s.period + 1}교시 ${s.now.name}`, `${lasts(minutes(s.now.end) - at)} 남았어요`, next];
+  if (s.meal && s.next) return [`${s.meal.name} 시간`, `${lasts(minutes(s.meal.end) - at)} 남았어요`, next];
+  if (s.next) return [`다음 ${s.next.from + 1}교시 ${s.next.name}`, `${s.next.start}에 시작해요 · ${lasts(minutes(s.next.start) - at)} 뒤`];
+  const day = add(now, 1), after = tableOn(b, day), first = after && lessons(after, columnOn(after, day))[0];
+  return [s.list.length ? '오늘 수업이 끝났어요' : '오늘은 수업이 없어요', first ? `내일은 ${first.start} ${first.name}부터 있어요` : '내일은 수업이 없어요'];
+}
+
+/** At the top of today: the timetable and the nearest days counted down to, each in a line that opens the whole. */
+function peek() {
+  const l = lesson(), c = counts(b, now), line = (go, kind, title, sub) => `<button class="go" data-go="${go}">${icon(kind)}<span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${icon('next', 'ch')}</button>`;
+  const name = c => `${c.title} ${dday(c.day, now)}`;
+  return l || c.length ? `<section><div class="box">${l ? line('timetable', 'clock', l[0], l.slice(1).filter(Boolean).join(' · ')) : ''}${c.length ? line('dday', 'dday', name(c[0]), c.slice(1, 3).map(name).join(' · ')) : ''}</div></section>` : '';
+}
+
+function timetable() {
+  const t = tableOn(b, now), l = lesson();
+  if (!t || !l) return head(back + '시간표', '') + '<section><p class="none">PC에서 시간표를 채우면 여기에 나와요.</p></section>';
+  const at = clock(), s = standing(t, now, at), n = t.columns.length, colors = new Map(Object.entries(t.colors ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+  const rows = [], heights = ['30px']; // the grid row of each period; a meal takes a thin one of its own
+  let cells = '';
+  t.periods.forEach((p, i) => {
+    rows[i] = heights.push('minmax(58px,auto)');
+    cells += `<span class="p" style="grid-area:${rows[i]}/1"><b>${i + 1}</b>${esc(p.start)}</span>`;
+    if (p.meal && t.periods[i + 1]) cells += `<span class="m" style="grid-row:${heights.push('22px')}">${esc(p.meal)} ${esc(p.end)}~${esc(t.periods[i + 1].start)}</span>`;
+  });
+  t.columns.forEach((c, i) => {
+    const mine = c.days.includes(weekday(now));
+    cells += `<span class="h ${mine ? 'now' : ''}" style="grid-area:1/${i + 2}">${esc(c.label)}</span>`;
+    for (const x of lessons(t, c)) {
+      const on = mine && s.now?.from === x.from;
+      cells += `<span class="c ${mine ? 'd' : ''} ${on ? 'on' : ''}" style="--c:${color(colors.get(x.name.toLowerCase()))};grid-area:${rows[x.from]}/${i + 2}/span ${x.to - x.from + 1}"><b>${esc(x.name)}</b>${x.to > x.from ? `<small>${n > 5 ? '~' + esc(x.end) : esc(x.end) + '까지'}</small>` : ''}${on ? '<span class="sr">지금</span>' : ''}</span>`;
+    }
+  });
+  return head(back + '시간표', esc(l.slice(0, 2).join(' · ')))
+    + `<section class="wide"><div class="t"><h2>${esc(t.name)}</h2><span>한 교시 ${+t.lesson}분</span></div><div class="box tt" style="grid-template-columns:30px repeat(${n},minmax(0,1fr));grid-template-rows:${heights.join(' ')}">${cells}</div><p class="hint">고치는 것은 PC에서 해요.</p></section>`;
+}
+
+function ddays() {
+  const all = counts(b, now), first = all[0], left = first && daysTo(first.day, now);
+  const list = (title, some) => some.length ? `<section><div class="t"><h2>${title}</h2></div><div class="box">${some.map(c => `<div class="go">${icon(c.kind ?? 'dday')}<span><b>${esc(c.title)}</b><small>${[(daysTo(c.day, now) > 300 ? +c.day.slice(0, 4) + '년 ' : '') + `${md(c.day)} ${W[weekday(c.day)]}요일`, c.lunar && '음력', c.years > 0 && `${+c.years}주년`].filter(Boolean).join(' · ')}</small></span><span class="n">${dday(c.day, now)}</span></div>`).join('')}</div></section>` : '';
+  return head(back + 'D-Day·기념일', !first ? '' : left > 0 ? `${esc(first.title)}까지 ${left}일 남았어요` : left === 0 ? `오늘 · ${esc(first.title)}` : `${esc(first.title)} ${dday(first.day, now)}`)
+    + list('D-Day', all.filter(c => !c.kind)) + list('기념일', all.filter(c => c.kind))
+    + `<section style="padding-top:0"><p class="hint">${all.length ? '더하거나 고치는 것은 PC에서 해요.' : 'PC에서 D-Day나 기념일을 넣으면 여기에 나와요.'}</p></section>`;
+}
+
 const guide = () => keep.get('guide') || !(b.plans.length || b.routines.length) ? '' : `<section><div class="box guide"><h2>처음이라면 이것만 알아 두세요</h2>${HOWTO}<button class="btn" data-a="known">알겠어요</button></div></section>`;
 
 function today() {
@@ -206,11 +273,12 @@ function today() {
   return head(`${md(sel)} ${W[weekday(sel)]}요일`, a.length ? `공부 ${a.length}개 중 ${done}개 했어요` : '공부가 없는 날이에요',
     `<div class="week">${days}</div><div class="nav"><button data-d="${add(sel, -7)}">‹ 지난 주</button>${sel === now ? '' : `<button data-d="${now}">오늘로</button>`}<button data-d="${add(sel, 7)}">다음 주 ›</button></div>`)
     + guide()
+    + (sel === now ? peek() : '')
     + (sel === now && l.length ? `<section><div class="box"><button class="late" data-a="late" aria-expanded="${late}"><span>밀린 공부 ${l.length}개</span><span>${late ? '접기' : '보기'}</span></button>${late ? l.map(d => row(d, true)).join('') + '<div class="row" style="padding:12px 14px"><button class="btn q" data-a="pull" style="width:100%">모두 오늘로 옮기기</button></div>' : ''}</div></section>` : '')
     + (b.plans.length ? `<section><div class="t"><h2>공부</h2>${a.length ? `<span>${done}/${a.length}</span>` : ''}</div><div class="box">${a.map(d => row(d)).join('') + logs.map(logRow).join('') || `<p class="none">${rests.length ? esc(rests.join(', ')) : '이 날은 진도가 없어요.'}</p>`}</div></section>` : '')
     + routinesOn(sel).map(d => { const r = b.routines.find(r => r.id === d.plan), ex = r?.sets[d.set]?.exercises ?? []; return `<section><div class="t"><h2>${esc(d.title)}</h2><span>${d.steps.filter(Boolean).length}/${d.steps.length}</span></div><div class="box">${ex.map((e, i) => `<div class="row">${box(d.id + '/' + i, d.steps[i], r.color, `${esc(e.name)}${e.amount ? ` <span style="font-weight:400">${esc(e.amount)}</span>` : ''}`, esc(e.note))}</div>`).join('')}</div></section>`; }).join('')
     + (b.routines.length && !routinesOn(sel).length ? '<section><div class="t"><h2>루틴</h2></div><div class="box"><p class="none">이 날은 루틴이 없어요.</p></div></section>' : '')
-    + (!b.plans.length && !b.routines.length ? '<section><p class="none">PC에서 받은 학습 계획과 루틴이 없어요. PC에 있는데 여기에 안 보이면, 그 계획의 "달력에 보이기"가 켜져 있는지 봐 주세요.</p></section>' : '');
+    + (!b.plans.length && !b.routines.length && !lesson() && !counts(b, now).length ? '<section><p class="none">PC에서 받은 학습 계획과 루틴이 없어요. PC에 있는데 여기에 안 보이면, 그 계획의 "달력에 보이기"가 켜져 있는지 봐 주세요.</p></section>' : '');
 }
 
 const bar = (g, c) => g.all ? `<div class="bar" style="--c:${color(c)}"><i style="width:${g.read / g.all * 100}%"></i>${g.due == null ? '' : `<u style="left:${Math.min(99.5, g.due / g.all * 100)}%"></u>`}</div>` : '';
@@ -272,15 +340,18 @@ function mark() {
   s.querySelector('span').textContent = text;
 }
 
+let shown; // the timetable's line as last drawn
 function draw(top) {
-  const v = view(), m = $('main'), y = m.scrollTop, focus = document.activeElement?.dataset?.k, typing = document.activeElement?.closest?.('form');
+  const v = view(), m = $('main'), y = m.scrollTop, had = document.activeElement?.dataset, focus = had?.k, went = m.contains(document.activeElement) && had?.go, typing = document.activeElement?.closest?.('form');
   if (typing?.querySelector('input').value && !top) { mark(); return; } // not while a number is being written
   b = book && laidOver(book, left());
   $('nav').hidden = !b;
-  m.innerHTML = !b ? hello() : v === 'plans' ? plans() : v === 'routine' ? routine() : v === 'today' ? today() : plan(+v.slice(5) - 1);
+  m.innerHTML = !b ? hello() : v === 'plans' ? plans() : v === 'routine' ? routine() : v === 'today' ? today() : v === 'timetable' ? timetable() : v === 'dday' ? ddays() : plan(+v.slice(5) - 1);
   m.scrollTop = top ? 0 : y;
+  shown = b && lesson()?.join();
+  if (went) m.querySelector(`[data-go="${CSS.escape(went)}"]`)?.focus({ preventScroll: true });
   if (focus) m.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
-  $('nav').innerHTML = TABS.map(t => `<a href="#${t[0]}" ${v.startsWith(t[0].slice(0, 4)) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${t[2]}"/></svg>${t[1]}</a>`).join('');
+  $('nav').innerHTML = TABS.map(t => `<a href="#${t[0]}" ${v.startsWith(t[0].slice(0, 4)) || (t[0] === 'today' && (v === 'timetable' || v === 'dday')) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${t[2]}"/></svg>${t[1]}</a>`).join('');
   mark();
 }
 
@@ -394,6 +465,7 @@ function look() {
   if (document.hidden) return;
   const day = iso(new Date());
   if (day !== now) { if (sel === now) sel = day; now = day; draw(); }
+  else if (b && ['today', 'timetable'].includes(view()) && shown !== lesson()?.join()) draw(); // the minutes left go down
   if (!renew()) sync();
 }
 document.addEventListener('visibilitychange', look);
