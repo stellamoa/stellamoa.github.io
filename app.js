@@ -231,9 +231,9 @@ const behind = () => b.days.filter(d => d.day < now && !d.done && planOf(d)).sor
 const box = (key, on, c, title, sub) => `<button class="chk" role="checkbox" aria-checked="${!!on}" data-k="${esc(key)}" style="--c:${color(c)}">${TICK}<span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
 const row = (d, day, name = true) => { const p = planOf(d); return `<div class="row">${box(d.id, d.done, p.color, esc(d.title), [name && p.name, day && `${md(d.day)} ${W[weekday(d.day)]}`, d.where].filter(Boolean).map(esc).join(' · '))}<button class="more" data-m="${esc(d.id)}" aria-label="${esc(d.title)} 날짜 옮기기">${MORE}</button></div>`; };
 const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span>${DOWN}</button><button class="help" data-a="guide" aria-label="쓰는 법 보기"><span>?</span></button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
-const need = () => trouble === 'sign' ? '<section><div class="box bar-need"><span>구글에 다시 연결하면 PC와 맞춰요. 체크한 것은 이 휴대폰에 남아 있어요.</span><button class="btn" data-a="sign">연결</button></div></section>'
+const need = () => trouble === 'sign' ? '<section><div class="box bar-need"><span>Google에 다시 연결하면 PC와 맞춰요. 체크한 것은 이 휴대폰에 남아 있어요.</span><button class="btn" data-a="sign">연결</button></div></section>'
   : trouble === 'new' ? '<section><div class="box bar-need"><span>PC의 앱이 더 새로워요. 이 화면을 새로 고쳐 주세요.</span><button class="btn" data-a="reload">새로 고침</button></div></section>'
-  : trouble === 'account' ? `<section><div class="box bar-need"><span>다른 구글 계정(${esc(stranger)})으로 연결되어 있어요. ${esc(keep.get('mail'))} 계정으로 다시 연결해 주세요.</span><button class="btn" data-a="other">연결</button></div></section>`
+  : trouble === 'account' ? `<section><div class="box bar-need"><span>다른 Google 계정(${esc(stranger)})으로 연결되어 있어요. ${esc(keep.get('mail'))} 계정으로 다시 연결해 주세요.</span><button class="btn" data-a="other">연결</button></div></section>`
   : noBook && checked ? `<section><div class="box bar-need"><span>${keep.get('pass')?.mail ? esc(keep.get('pass').mail) + ' 계정에 ' : ''}PC에서 올린 내용이 없어요. PC에서 이 계정의 휴대폰 화면이 켜져 있는지 확인해 주세요.</span><button class="btn" data-a="other">다른 계정</button></div></section>` : '';
 const share = s => { const a = [...studyOn(s), ...routinesOn(s), ...todosOn(s).map(o => o.item)]; return a.length ? a.filter(d => d.done).length / a.length : 0; };
 
@@ -409,8 +409,8 @@ function hello() {
   const title = !linked ? '공부와 루틴을<br>휴대폰에서' : noBook ? 'PC에서 켜 주세요' : trouble ? '받지 못했어요' : '불러오는 중이에요';
   const sub = !linked ? 'PC의 스텔라 모아와 이어져요' : keep.get('mail') ? esc(keep.get('mail')) : '';
   return `<div class="hello"><header>${STAR}<h1>${title}</h1><p>${sub}</p></header><section>`
-    + (!linked ? `<button class="btn" data-a="sign">구글 계정으로 연결</button><p class="hint" style="padding:0">PC에서 쓰는 구글 계정과 같은 계정을 골라 주세요. 구글 드라이브의 스텔라 모아 전용 폴더만 읽고 써요. 다른 파일은 볼 수 없어요.</p><h2 style="font-size:17px;margin-top:10px">PC에서 먼저 켜 주세요</h2>${steps}<p class="hint" style="padding:0"><a href="https://rendodas1.github.io/stellamoa-releases/privacy.html" style="color:var(--blue)">개인정보처리방침</a></p>`
-      : noBook ? `${steps}<button class="btn" data-a="now">다시 확인</button><button class="btn q" data-a="other">다른 구글 계정으로 연결</button>`
+    + (!linked ? `<button class="btn" data-a="sign">Google 계정으로 연결</button><p class="hint" style="padding:0">PC에서 쓰는 Google 계정과 같은 계정을 골라 주세요. Google 드라이브의 스텔라 모아 전용 폴더만 읽고 써요. 다른 파일은 볼 수 없어요.</p><h2 style="font-size:17px;margin-top:10px">PC에서 먼저 켜 주세요</h2>${steps}<p class="hint" style="padding:0"><a href="https://rendodas1.github.io/stellamoa-releases/privacy.html" style="color:var(--blue)">개인정보처리방침</a></p>`
+      : noBook ? `${steps}<button class="btn" data-a="now">다시 확인</button><button class="btn q" data-a="other">다른 Google 계정으로 연결</button>`
       : trouble ? '<p>인터넷 연결을 확인하고 다시 눌러 주세요.</p><button class="btn" data-a="now">다시 받기</button>' : '') + '</section></div>';
 }
 
@@ -419,7 +419,7 @@ function mark() {
   const s = $('sync');
   if (!s) return;
   const n = left().length, sent = keep.get('sent') === changes().at(-1)?.n;
-  const [state, text] = trouble === 'sign' ? ['bad', '구글 연결이 필요해요']
+  const [state, text] = trouble === 'sign' ? ['bad', '다시 연결해 주세요']
     : trouble === 'account' ? ['bad', '다른 계정이에요']
     : noBook && checked ? ['bad', n ? '아직 보내지 못했어요' : 'PC 내용이 없어요']
     : busy && n && !sent ? ['wait', '보내는 중']
