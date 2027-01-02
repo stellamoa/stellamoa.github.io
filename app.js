@@ -1,4 +1,5 @@
 import { laidOver, waiting, iso, date, add, weekday, monday, progress, tableOn, columnOn, lessons, standing, minutes, counts, daysTo, dday, occurrences, isOver, overdue, weeksOf, monthBy, filled } from './book.js';
+import { notesOf, written, chapterOf, find, marked, places, draw as drawNote } from './notes.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -113,13 +114,62 @@ const left = () => waiting(changes(), book, device);
 
 /** Every file in the hidden folder. Google may give them in pieces, even an empty one first. */
 async function list() {
-  const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '100', orderBy: 'createdTime', fields: 'nextPageToken,files(id,name,version,md5Checksum)' }), files = [];
+  const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '1000', orderBy: 'createdTime', fields: 'nextPageToken,files(id,name,version,md5Checksum)' }), files = [];
   do {
     const part = await (await ask(FILES + '?' + q)).json();
     files.push(...part.files ?? []);
     q.set('pageToken', part.nextPageToken ?? '');
   } while (q.get('pageToken'));
   return files;
+}
+
+// ---- the summary notes: a file of their own, and a photo is fetched when a note with it is opened. Too large for localStorage.
+
+const STORE = 'stellamoa-notes', PHOTO = 'note-photo-', at = name => '/kept/' + encodeURIComponent(name);
+const shelf = {
+  async get(name) { try { return await (await caches.open(STORE)).match(at(name)) ?? null; } catch { return null; } },
+  async put(name, blob) { try { await (await caches.open(STORE)).put(at(name), new Response(blob)); } catch { /* full or not allowed: it is fetched again next time */ } },
+  async keepOnly(names) { try { const c = await caches.open(STORE), good = new Set(names.map(n => new URL(at(n), location.origin).pathname)); for (const k of await c.keys()) if (!good.has(new URL(k.url).pathname)) await c.delete(k); } catch { /* next time */ } },
+  async clear() { try { await caches.delete(STORE); } catch { /* not there */ } },
+};
+let notes = null, noteTag = keep.get('notes'), photoIds = new Map(); // photoIds: where each photo is on the Drive, as last listed
+const shots = new Map(); // photos ready to show; "wait" while one is on its way, "none" when it could not be fetched
+
+async function takeNotes(files) {
+  const theirs = files.find(f => f.name === 'notes.json'), now = theirs ? theirs.id + ':' + (theirs.md5Checksum ?? theirs.version) : null;
+  const before = photoIds.size;
+  photoIds = new Map(files.filter(f => f.name.startsWith(PHOTO)).map(f => [f.name.slice(PHOTO.length), f.id]));
+  if (before !== photoIds.size || checked === 0) for (const [k, v] of shots) if (v === 'none') shots.delete(k); // one may have come meanwhile
+  if (now === noteTag && (notes || !now)) return before !== photoIds.size && view().startsWith('note-');
+  if (!theirs) { notes = null; await shelf.clear(); }
+  else {
+    const n = await (await ask(`${FILES}/${encodeURIComponent(theirs.id)}?alt=media`)).json();
+    if (n.version > 1) throw new Error('new');
+    notes = { ...n, plans: n.plans ?? [] };
+    await shelf.put('notes.json', new Blob([JSON.stringify(notes)], { type: 'application/json' }));
+    const used = notes.plans.flatMap(p => p.chapters).flatMap(c => c.blocks ?? []).map(b => b.photo).filter(Boolean);
+    await shelf.keepOnly(['notes.json', ...used.map(x => PHOTO + x)]);
+  }
+  noteTag = now;
+  keep.set('notes', now);
+  return true;
+}
+
+const asUrl = blob => new Promise((yes, no) => { const r = new FileReader(); r.onload = () => yes(r.result); r.onerror = no; r.readAsDataURL(blob); });
+/** Puts a photo of the open note in its place, from this phone or else from the Drive. */
+async function fetchPhoto(name) {
+  if (shots.has(name)) return;
+  shots.set(name, 'wait');
+  try {
+    let blob = await (await shelf.get(PHOTO + name))?.blob();
+    if (!blob) {
+      if (!photoIds.has(name)) throw new Error('not there yet');
+      blob = new Blob([await (await ask(`${FILES}/${encodeURIComponent(photoIds.get(name))}?alt=media`)).arrayBuffer()], { type: 'image/jpeg' });
+      await shelf.put(PHOTO + name, blob);
+    }
+    shots.set(name, await asUrl(blob));
+  } catch { shots.set(name, 'none'); }
+  for (const e of document.querySelectorAll('#main [data-shot]')) if (e.dataset.shot === name) e.outerHTML = photoHtml(name, e.dataset.text, e.dataset.at);
 }
 
 /** Whose Drive the pass is for, asked once for each pass. In a browser with several accounts it can be another one than before. */
@@ -163,6 +213,7 @@ async function sync() {
       keep.set('changes', left()); // the rest is in the book now
       drawn = true;
     }
+    if (await takeNotes(theirs ? files : [])) drawn = true;
     if (noBook !== !theirs || (noBook && !checked)) { noBook = !theirs; keep.set('nobook', noBook); drawn = true; }
     // Written once more after the PC has taken everything in, to leave the file empty.
     const mine = left(), top = mine.at(-1)?.n ?? 0;
@@ -212,6 +263,11 @@ const ICONS = {
   work: 'M 11.25 2 c .97 0 1.75 .78 1.75 1.75 V 5 h 2 a 3 3 0 0 1 3 3 v 6 a 3 3 0 0 1 -3 3 H 5 a 3 3 0 0 1 -3 -2.85 V 8 a 3 3 0 0 1 3 -3 h 2 V 3.75 C 7 2.78 7.78 2 8.75 2 z M 17 11.23 c -.53 .48 -1.23 .77 -2 .77 h -4 v .5 a .5 .5 0 0 1 -.5 .5 h -1 a .5 .5 0 0 1 -.5 -.5 V 12 H 5 c -.77 0 -1.47 -.3 -2 -.77 V 14 l .01 .2 A 2 2 0 0 0 5 16 h 10 a 2 2 0 0 0 2 -2 z M 5 6 a 2 2 0 0 0 -2 2 v 1 c 0 1.1 .9 2 2 2 h 4 v -.5 c 0 -.28 .22 -.5 .5 -.5 h 1 c .28 0 .5 .22 .5 .5 v .5 h 4 a 2 2 0 0 0 2 -2 V 8 a 2 2 0 0 0 -2 -2 z m 3.75 -3 a .75 .75 0 0 0 -.75 .75 V 5 h 4 V 3.75 a .75 .75 0 0 0 -.75 -.75 z',
   other: 'M 7.4 12.8 a 1.04 1.04 0 0 0 1.59 -.51 l .45 -1.37 a 2.3 2.3 0 0 1 1.47 -1.48 l 1.4 -.45 A 1.04 1.04 0 0 0 12.25 7 l -1.37 -.45 A 2.3 2.3 0 0 1 9.4 5.08 L 8.95 3.7 a 1 1 0 0 0 -.82 -.68 1.04 1.04 0 0 0 -1.15 .7 l -.46 1.4 a 2.3 2.3 0 0 1 -1.44 1.45 L 3.7 7 a 1.04 1.04 0 0 0 .02 1.97 l 1.37 .45 a 2.3 2.3 0 0 1 1.48 1.48 l .46 1.4 q .1 .3 .38 .5 m .08 -7.4 .53 -1.38 .44 1.37 a 3.3 3.3 0 0 0 2.12 2.12 l 1.4 .53 -1.38 .45 a 3.3 3.3 0 0 0 -2.11 2.11 l -.53 1.38 -.45 -1.38 a 3.3 3.3 0 0 0 -2.1 -2.12 L 4 7.96 5.4 7.5 a 3.4 3.4 0 0 0 2.08 -2.12 m 6.06 11.45 a .8 .8 0 0 0 1.22 -.4 l .25 -.76 a 1.1 1.1 0 0 1 .68 -.68 l .77 -.25 a .8 .8 0 0 0 -.02 -1.52 l -.77 -.25 a 1.1 1.1 0 0 1 -.68 -.68 l -.25 -.77 a .8 .8 0 0 0 -1.52 .01 l -.24 .76 a 1.1 1.1 0 0 1 -.67 .68 l -.77 .25 a .8 .8 0 0 0 0 1.52 l .77 .25 a 1.1 1.1 0 0 1 .68 .68 l .25 .77 q .09 .25 .3 .4 m -.92 -2.8 -.18 -.05 .19 -.06 a 2.1 2.1 0 0 0 1.3 -1.32 l .06 -.18 .05 .18 a 2 2 0 0 0 1.32 1.32 l .2 .06 -.18 .06 a 2 2 0 0 0 -1.32 1.32 l -.06 .18 -.06 -.18 a 2 2 0 0 0 -1.32 -1.32',
 };
+Object.assign(ICONS, {
+  note: 'M 14 3 a 3 3 0 0 1 3 2.82 v 4.56 a 2 2 0 0 1 -.47 1.28 l -.12 .13 -4.62 4.62 a 2 2 0 0 1 -1.24 .58 l -.17 .01 H 6 a 3 3 0 0 1 -3 -2.82 V 6 a 3 3 0 0 1 2.82 -3 H 14 m 0 1 H 6 a 2 2 0 0 0 -2 1.85 V 14 a 2 2 0 0 0 1.85 2 H 10 v -3 a 3 3 0 0 1 2.82 -3 H 16 V 6 a 2 2 0 0 0 -1.85 -2 z m 1.78 7 H 13 a 2 2 0 0 0 -2 1.85 v 2.93 l .09 -.07 4.62 -4.62 z',
+  hide: 'M 2.85 2.15 a .5 .5 0 1 0 -.7 .7 l 3.5 3.5 a 8 8 0 0 0 -3.37 5.05 .5 .5 0 1 0 .98 .2 7 7 0 0 1 3.1 -4.53 l 1.6 1.59 a 3.5 3.5 0 1 0 4.88 4.89 l 4.3 4.3 a .5 .5 0 0 0 .71 -.7 z m 9.27 10.68 a 2.5 2.5 0 1 1 -3.45 -3.45 z m -2 -4.83 3.38 3.38 A 3.5 3.5 0 0 0 10.12 8 M 10 6 q -.86 0 -1.67 .21 l -.8 -.8 A 8 8 0 0 1 10 5 c 3.7 0 6.94 2.67 7.72 6.4 a .5 .5 0 0 1 -.98 .2 A 7 7 0 0 0 10 6',
+  find: 'M 13.73 14.44 a 6.5 6.5 0 1 1 .7 -.7 l 3.42 3.4 a .5 .5 0 0 1 -.63 .77 l -.07 -.06 z m -.71 -.71 A 5.5 5.5 0 0 0 15 9.5 a 5.5 5.5 0 1 0 -1.98 4.23',
+});
 const PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13"/></svg>';
 const icon = (kind, c = 'ic') => `<svg class="${c}" viewBox="0 0 20 20" aria-hidden="true"><path d="${ICONS[kind] ?? ICONS.other}"/></svg>`;
 const TABS = [['today', '오늘', 'M5 6.5h14v13H5zM8.5 4v4M15.5 4v4M9 13.5l2.2 2.2 4-4.2'], ['plans', '학습 계획', 'M12 5L2.5 9.5 12 14l9.5-4.5zM6.5 11.6v4.6c3 2.6 8 2.6 11 0v-4.6M21.5 9.5v5'], ['routine', '루틴', 'M4 11V9.5A3.5 3.5 0 0 1 7.5 6H19M16 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5M8 21l-3-3 3-3']];
@@ -222,14 +278,16 @@ const W = '일월화수목금토', md = s => { const d = date(s); return `${d.ge
 let now = iso(new Date()), sel = now, b = null; // b: the book with this phone's changes on it
 let late = false, lateTodo = false, month = null /* the month laid open, 2026-12 */, openWeek = null, openSet = null, cheered = keep.get('cheered');
 
-const view = () => { const h = location.hash.slice(1); return /^plan-\d+$/.test(h) || ['plans', 'routine', 'timetable', 'dday'].includes(h) ? h : 'today'; };
+const view = () => { const h = location.hash.slice(1); return /^(plan|notes)-\d+$|^note-\d+-\w+$/.test(h) || ['plans', 'routine', 'timetable', 'dday'].includes(h) ? h : 'today'; };
 const planOf = d => b.plans.find(p => p.id === d.plan);
 const studyOn = s => b.days.filter(d => d.day === s && planOf(d));
 const routinesOn = s => b.days.filter(d => d.day === s && d.steps);
 const behind = () => b.days.filter(d => d.day < now && !d.done && planOf(d)).sort((x, y) => x.day < y.day ? -1 : 1);
 
 const box = (key, on, c, title, sub) => `<button class="chk" role="checkbox" aria-checked="${!!on}" data-k="${esc(key)}" style="--c:${color(c)}">${TICK}<span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
-const row = (d, day, name = true) => { const p = planOf(d); return `<div class="row">${box(d.id, d.done, p.color, esc(d.title), [name && p.name, day && `${md(d.day)} ${W[weekday(d.day)]}`, d.where].filter(Boolean).map(esc).join(' · '))}<button class="more" data-m="${esc(d.id)}" aria-label="${esc(d.title)} 날짜 옮기기">${MORE}</button></div>`; };
+const row = (d, day, name = true) => { const p = planOf(d); return `<div class="row">${box(d.id, d.done, p.color, esc(d.title), [name && p.name, day && `${md(d.day)} ${W[weekday(d.day)]}`, d.where].filter(Boolean).map(esc).join(' · '))}${name ? noteButton(d) : ''}<button class="more" data-m="${esc(d.id)}" aria-label="${esc(d.title)} 날짜 옮기기">${MORE}</button></div>`; };
+/** Beside a study to-do: its chapter's note. Faint when that chapter has none yet; nothing for plans without notes. */
+const noteButton = d => { const c = chapterOf(notes, d); return !c ? '' : c.id ? `<button class="nt" data-go="note-${b.plans.indexOf(planOf(d)) + 1}-${esc(c.id)}" aria-label="${esc(c.title)} 요약노트 보기">${icon('note')}</button>` : `<button class="nt no" data-a="nonote" aria-label="${esc(c.title)} 요약노트가 아직 없어요">${icon('note')}</button>`; };
 const head = (title, sub, more = '') => `<header>${STAR}<button class="sync" id="sync" data-a="account"><i></i><span></span>${DOWN}</button><button class="help" data-a="guide" aria-label="쓰는 법 보기"><span>?</span></button><h1>${title}</h1><p>${sub}</p>${more}</header>${need()}`;
 const need = () => trouble === 'sign' ? '<section><div class="box bar-need"><span>Google에 다시 연결하면 PC와 맞춰요. 체크한 것은 이 휴대폰에 남아 있어요.</span><button class="btn" data-a="sign">연결</button></div></section>'
   : trouble === 'new' ? '<section><div class="box bar-need"><span>PC의 앱이 더 새로워요. 이 화면을 새로 고쳐 주세요.</span><button class="btn" data-a="reload">새로 고침</button></div></section>'
@@ -389,9 +447,113 @@ function plan(i) {
   const minutes = (p.steps ?? []).reduce((n, s) => n + s.minutes, 0);
   return head(`<button data-go="plans" aria-label="학습 계획으로 돌아가기" style="padding-inline-end:10px;height:44px">‹</button>${esc(p.name)}`, esc(p.book ?? ''))
     + `<section><div class="box" style="padding:16px"><div class="pl"><span class="big">${g.read}${esc(g.unit)}</span><span>${g.all ? `전체 ${g.all}${esc(g.unit)}` : ''}</span></div>${bar(g, p.color)}<p style="font-size:14px;color:var(--sub)">${[esc(stage(p)), g.end && md(g.end) + '까지', pace(g)].filter(Boolean).join(' · ')}</p></div></section>`
-    + (p.log ? `<section><div class="box">${logRow(p)}</div></section>` : `<section><div class="t"><h2>날짜별 진도</h2></div>${[...weeks].map(([w, list], n) => { const real = list.filter(d => !d.rest); return `<div class="box" style="margin-bottom:8px"><button class="wk" data-w="${w}" aria-expanded="${openWeek === w}">${n + 1}주차 ${md(list[0].day)}~<span>${real.filter(d => d.done).length}/${real.length}</span></button>${openWeek === w ? list.map(d => d.rest ? `<div class="row none">${md(d.day)} · ${esc(d.rest)}</div>` : row(d, true, false)).join('') : ''}</div>`; }).join('')}</section>`)
+    + noteBox(p, i) + (p.log ? `<section><div class="box">${logRow(p)}</div></section>` : `<section><div class="t"><h2>날짜별 진도</h2></div>${[...weeks].map(([w, list], n) => { const real = list.filter(d => !d.rest); return `<div class="box" style="margin-bottom:8px"><button class="wk" data-w="${w}" aria-expanded="${openWeek === w}">${n + 1}주차 ${md(list[0].day)}~<span>${real.filter(d => d.done).length}/${real.length}</span></button>${openWeek === w ? list.map(d => d.rest ? `<div class="row none">${md(d.day)} · ${esc(d.rest)}</div>` : row(d, true, false)).join('') : ''}</div>`; }).join('')}</section>`)
     + (minutes ? `<section><div class="t"><h2>하루 공부법</h2><span>${minutes}분</span></div><div class="box steps">${p.steps.map(s => `<div><b>${+s.minutes}분</b><span>${esc(s.text)}</span></div>`).join('')}</div></section>` : '');
 }
+
+// ---- summary notes, to look at
+
+const todayIn = p => new Set(studyOn(now).filter(d => d.plan === p.id).map(d => chapterOf(notes, d)).filter(Boolean));
+const pagesOf = c => c.from == null ? '' : c.to == null || c.to === c.from ? `${c.from}` : `${c.from}~${c.to}`;
+
+/** On a plan's page: the way to its notes. A plan without chapters has one note, and that opens at once. */
+function noteBox(p, i) {
+  const mine = notesOf(notes, p.id), all = written(mine);
+  if (!all.length) return '';
+  const only = mine.chapters.length === 1, day = [...todayIn(p)][0];
+  const sub = only ? 'PC에서 적은 노트를 봐요' : [`단원별 노트 ${all.length}개`, day && `오늘은 ${day.title}`].filter(Boolean).join(' · ');
+  return `<section><div class="box"><button class="go" data-go="${only ? `note-${i + 1}-${esc(all[0].id)}` : `notes-${i + 1}`}">${icon('note')}<span><b>요약노트</b><small>${esc(sub)}</small></span>${icon('next', 'ch')}</button></div></section>`;
+}
+
+let words = ''; // what is being looked for in the notes
+let aim = null; // the words to go to in the note opened from there
+function noteList(i) {
+  const p = b.plans[i], mine = p && notesOf(notes, p.id);
+  if (!written(mine).length) return p ? plan(i) : plans();
+  return head(`<button data-a="back" aria-label="${esc(p.name)}으로 돌아가기" style="padding-inline-end:10px;height:44px">‹</button>${esc(p.name)} 요약노트`, `노트 ${written(mine).length}개`)
+    + `<section><form class="srch" role="search">${icon('find')}<input id="words" type="search" enterkeyhint="search" autocomplete="off" maxlength="100" placeholder="노트에서 찾기" aria-label="노트에서 찾기" value="${esc(words)}"></form></section><div id="found" aria-live="polite">${noteFound(i)}</div>`;
+}
+function noteFound(i) {
+  const p = b.plans[i], mine = notesOf(notes, p.id), today = todayIn(p), open = c => `data-go="note-${i + 1}-${esc(c.id)}"`;
+  if (words.trim()) {
+    const all = find(mine, words);
+    return `<section><div class="t"><h2>${all.length ? `${all.length}개 단원에서 찾았어요` : '찾는 말이 없어요'}</h2></div>${all.length ? `<div class="box">${all.map(f => `<button class="hit" data-find="1" ${open(f.chapter)}><b>${esc([f.chapter.volume, f.chapter.title].filter(Boolean).join(' '))}</b>${f.count > 1 ? `<i>${f.count}곳</i>` : ''}${f.line ? `<p>${marked(f)}</p>` : ''}</button>`).join('')}</div>` : ''}</section>`;
+  }
+  const groups = new Map();
+  for (const c of mine.chapters) { const name = c.apart ? '목차에 없는 노트' : c.volume ?? ''; groups.set(name, [...groups.get(name) ?? [], c]); }
+  const line = c => { const inside = `${icon('note')}<span><b>${esc(c.apart && c.volume ? `${c.volume} ${c.title}` : c.title)}</b>${today.has(c) ? '<em>오늘 공부</em>' : ''}</span><small>${esc(pagesOf(c))}</small>`; return c.id ? `<button class="chap" ${open(c)}>${inside}${icon('next', 'ch')}</button>` : `<div class="chap no">${inside}<span class="ch"></span></div>`; };
+  return [...groups].map(([name, list]) => `<section><div class="t"><h2>${esc(name || '단원')}</h2><span>노트 ${list.filter(c => c.id).length}개</span></div><div class="box">${list.map(line).join('')}</div></section>`).join('')
+    + '<section style="padding-top:0"><p class="hint">적고 고치는 것은 PC에서 해요.</p></section>';
+}
+
+/** The note on the screen, from the address. */
+function noteHere() {
+  const [, i, id] = view().match(/^note-(\d+)-(\w+)$/) ?? [], p = b?.plans[i - 1], c = p && notesOf(notes, p.id)?.chapters.find(c => c.id === id);
+  return c ? { p, c, i: +i } : null;
+}
+let covered = null; // "가리고 외우기": the note it is for, and the places that are open
+const photoHtml = (name, text, at) => {
+  const shot = name && shots.get(name), hold = `data-shot="${esc(name)}" data-text="${esc(text ?? '')}"${at == null || at === '' ? '' : ` data-at="${esc(at)}"`}`, close = at == null || at === '' ? '' : `<button class="ph-shut" data-c="${esc(at)}">다시 가리기</button>`;
+  if (!name || shot === 'none') return `<div class="ph off" ${hold}><span>${name ? navigator.onLine ? '사진이 아직 오지 않았어요. PC에서 스텔라 모아가 켜져 있으면 곧 와요.' : '인터넷에 연결하면 사진이 나와요.' : '이 사진은 볼 수 없어요.'}</span></div>`;
+  return `<div class="ph" ${hold}>${shot && shot !== 'wait' ? `<button data-big="${esc(name)}" aria-label="${esc(text || '사진')} 크게 보기"><img src="${shot}" alt="${esc(text || '노트의 사진')}"></button>` : '<span>사진을 불러오는 중이에요</span>'}${close}</div>`;
+};
+function note() {
+  const here = noteHere();
+  if (!here) return b.plans.length ? plans() : today();
+  const { p, c } = here, where = [p.name, c.volume].filter(Boolean).join(' ') + (pagesOf(c) && ` · ${pagesOf(c)}${p.unit ?? ''}`);
+  if (covered && covered.id !== c.id) covered = null;
+  return `<header class="slim"><button class="bk" data-a="back" aria-label="돌아가기">‹</button><div><h1>${esc(c.title)}</h1><p>${esc(where)}</p></div>${written(notesOf(notes, p.id)).length > 0 ? `<button class="gl" data-a="lookfor" aria-label="노트에서 찾기">${icon('find')}</button>` : ''}</header>${need()}`
+    + `<article class="note">${drawNote(c.blocks, { open: covered?.open, photo: photoHtml })}</article>`;
+}
+function noteBar() {
+  const { c } = noteHere(), all = places(c.blocks);
+  if (!covered) return all ? `<span></span><button class="btn" data-a="cover">${icon('hide')}가리고 외우기</button>` : '<span>PC에서 형광펜을 칠하면 가리고 외울 수 있어요.</span>';
+  const n = covered.open.size;
+  return `<span role="status"><b>${all}곳 중 ${n}곳</b>열어 봤어요</span><button class="btn q" data-a="${n >= all ? 'shutall' : 'openall'}">${n >= all ? '다시 가리기' : '모두 보기'}</button><button class="btn" data-a="uncover">끝내기</button>`;
+}
+/** Shows or covers one place without drawing the rest again. */
+function turn(n) {
+  const on = !covered.open.has(n), { c } = noteHere(), m = $('main');
+  on ? covered.open.add(n) : covered.open.delete(n);
+  const e = m.querySelector(`.cv[data-c="${n}"]`);
+  if (e) { e.setAttribute('aria-pressed', on); on ? e.removeAttribute('aria-label') : e.setAttribute('aria-label', '가려 둔 말 열기'); $('nav').innerHTML = noteBar(); }
+  else { draw(); m.querySelector(`[data-c="${n}"]`)?.focus({ preventScroll: true }); }
+}
+
+/** A photo over the whole screen: two fingers or a double tap make it larger. */
+function bigPhoto(name) {
+  const o = document.createElement('div');
+  o.id = 'big';
+  o.setAttribute('role', 'dialog');
+  o.setAttribute('aria-modal', 'true');
+  o.setAttribute('aria-label', '사진 크게 보기');
+  o.innerHTML = `<img src="${shots.get(name)}" alt=""><button aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button><p>두 손가락으로 크게 볼 수 있어요</p>`;
+  $('app').append(o);
+  history.pushState({ big: 1, depth }, ''); // the phone's own back button closes it
+  const img = o.querySelector('img'), at = new Map();
+  let z = 1, x = 0, y = 0, tap = 0, moved = false;
+  const put = () => { const w = Math.max(0, img.offsetWidth * z - o.clientWidth) / 2, h = Math.max(0, img.offsetHeight * z - o.clientHeight) / 2; x = Math.min(w, Math.max(-w, x)); y = Math.min(h, Math.max(-h, y)); img.style.transform = `translate(${x}px,${y}px) scale(${z})`; };
+  const zoom = (to, cx, cy) => { to = Math.min(6, Math.max(1, to)); const r = o.getBoundingClientRect(), px = cx - r.left - r.width / 2, py = cy - r.top - r.height / 2; x = px - (px - x) * to / z; y = py - (py - y) * to / z; z = to; o.querySelector('p').hidden = z > 1; put(); };
+  const pair = () => { const [p, q] = [...at.values()]; return { d: Math.hypot(p.x - q.x, p.y - q.y), cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2 }; };
+  o.onpointerdown = e => { if (e.target.closest('button')) return; o.setPointerCapture(e.pointerId); at.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = at.size > 1; };
+  o.onpointermove = e => {
+    const p = at.get(e.pointerId);
+    if (!p) return;
+    const two = at.size === 2, was = two && pair(), dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (Math.hypot(dx, dy) > 3) moved = true;
+    at.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (two) { const to = pair(); x += to.cx - was.cx; y += to.cy - was.cy; zoom(z * to.d / (was.d || 1), to.cx, to.cy); }
+    else if (at.size === 1) { x += dx; y += dy; put(); }
+  };
+  o.onpointerup = o.onpointercancel = e => {
+    if (!at.delete(e.pointerId) || moved || at.size || e.type !== 'pointerup') return;
+    if (e.timeStamp - tap < 320) { zoom(z > 1 ? 1 : 2.5, e.clientX, e.clientY); tap = 0; } else tap = e.timeStamp;
+  };
+  o.onwheel = e => { e.preventDefault(); zoom(z * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); };
+  o.querySelector('button').onclick = () => history.back();
+  o.querySelector('button').focus();
+}
+const shutBig = () => { const o = $('big'); if (!o) return false; const name = o.querySelector('img').src; o.remove(); [...$('main').querySelectorAll('[data-big]')].find(x => x.querySelector('img').src === name)?.focus({ preventScroll: true }); return true; };
 
 function routine() {
   const m = monday(now), seven = [0, 1, 2, 3, 4, 5, 6];
@@ -437,12 +599,21 @@ function draw(top) {
   if (typing?.querySelector('input').value && !top) { mark(); return; } // not while a number is being written
   b = book && laidOver(book, left());
   $('nav').hidden = !b;
-  m.innerHTML = !b ? hello() : v === 'plans' ? plans() : v === 'routine' ? routine() : v === 'today' ? today() : v === 'timetable' ? timetable() : v === 'dday' ? ddays() : plan(+v.slice(5) - 1);
+  m.innerHTML = !b ? hello() : v === 'plans' ? plans() : v === 'routine' ? routine() : v === 'today' ? today() : v === 'timetable' ? timetable() : v === 'dday' ? ddays() : v.startsWith('notes-') ? noteList(+v.slice(6) - 1) : v.startsWith('note-') ? note() : plan(+v.slice(5) - 1);
   m.scrollTop = top ? 0 : y;
   shown = b && clocked();
   if (went) m.querySelector(`[data-go="${CSS.escape(went)}"]`)?.focus({ preventScroll: true });
   if (focus) m.querySelector(`[data-k="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
-  $('nav').innerHTML = TABS.map(t => `<a href="#${t[0]}" ${v.startsWith(t[0].slice(0, 4)) || (t[0] === 'today' && (v === 'timetable' || v === 'dday')) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${t[2]}"/></svg>${t[1]}</a>`).join('');
+  const reading = b && v.startsWith('note-') && noteHere();
+  $('nav').className = reading ? 'foot' : '';
+  $('nav').setAttribute('aria-label', reading ? '노트' : '화면');
+  if (reading) {
+    $('nav').innerHTML = noteBar();
+    for (const x of reading.c.blocks) if (x.photo) fetchPhoto(x.photo);
+    mark();
+    return;
+  }
+  $('nav').innerHTML = TABS.map(t => `<a href="#${t[0]}" ${v.startsWith(t[0].slice(0, 4)) || (t[0] === 'plans' && v.startsWith('note')) || (t[0] === 'today' && (v === 'timetable' || v === 'dday')) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${t[2]}"/></svg>${t[1]}</a>`).join('');
   mark();
 }
 
@@ -609,21 +780,37 @@ function act(a) {
   else if (a === 'late') { late = !late; draw(); }
   else if (a === 'lateTodo') { lateTodo = !lateTodo; draw(); }
   else if (a === 'month') { month = month ? null : inRange(sel) ? sel.slice(0, 7) : now.slice(0, 7); draw(); $('main').querySelector('[data-a=month]')?.focus({ preventScroll: true }); }
+  else if (a === 'nonote') toast('PC에서 이 단원의 노트를 적으면 여기에서 볼 수 있어요.');
+  else if (a === 'back') { if (history.state?.depth > 0) history.back(); else location.hash = view().startsWith('notes-') ? 'plan-' + view().slice(6) : notesOf(notes, noteHere()?.p.id)?.chapters.length > 1 ? `notes-${noteHere().i}` : noteHere() ? `plan-${noteHere().i}` : 'plans'; }
+  else if (a === 'lookfor') { words = ''; lookFor = true; location.hash = `notes-${noteHere().i}`; }
+  else if (a === 'cover') { covered = { id: noteHere().c.id, open: new Set() }; draw(); }
+  else if (a === 'shutall') { covered.open.clear(); draw(); }
+  else if (a === 'openall') { const n = places(noteHere().c.blocks); for (let i = 0; i < n; i++) covered.open.add(i); draw(); }
+  else if (a === 'uncover') { covered = null; draw(); }
   else if (a === 'pull') move(behind(), now);
   else if (a === 'leave') {
     const n = left().length;
     sheet(`<h3>연결을 끊을까요?</h3><p>${n ? `PC가 아직 받지 않은 ${n}개는 반영되지 않을 수 있어요. ` : ''}이 휴대폰에 받아 둔 내용만 지워요. PC의 계획과 기록은 그대로 있어요.</p><button class="btn q" data-t="gone">연결 끊기</button>`, () => {
       // Not taken back at Google: that would sign the PC out as well.
-      for (const k of ['pass', 'linked', 'ask', 'mail', 'book', 'tag', 'nobook', 'changes', 'sent', 'tried', 'cheered', 'guide']) keep.set(k, null);
+      for (const k of ['pass', 'linked', 'ask', 'mail', 'book', 'tag', 'nobook', 'changes', 'sent', 'tried', 'cheered', 'guide', 'notes']) keep.set(k, null);
+      notes = noteTag = covered = null; words = ''; shots.clear(); shelf.clear();
       book = tag = trouble = stranger = null; noBook = false; location.hash = 'today'; draw(true);
     });
   }
 }
 
+let lookFor = false; // the notes were opened to look for something
+$('nav').addEventListener('click', e => { const a = e.target.closest('button')?.dataset.a; if (a) { act(a); $('nav').querySelector('button')?.focus({ preventScroll: true }); } });
+$('main').addEventListener('input', e => { if (e.target.id === 'words') { words = e.target.value; $('found').innerHTML = noteFound(+view().slice(6) - 1); } });
+$('main').addEventListener('keydown', e => { if (e.target.matches('.cv') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); } });
 $('main').addEventListener('click', e => {
-  const t = e.target.closest('button');
+  const t = e.target.closest('button,.cv');
   if (!t) return;
   const d = t.dataset;
+  if (d.c) { if (covered) turn(+d.c); return; }
+  if (d.big) { bigPhoto(d.big); return; }
+  if (d.find) aim = words.trim();
+  if (/^notes-/.test(d.go)) words = '';
   if (d.k) {
     if (d.k.includes('@')) {
       const o = found(d.k), on = t.getAttribute('aria-checked') === 'true';
@@ -657,6 +844,7 @@ $('main').addEventListener('click', e => {
 });
 $('main').addEventListener('submit', e => {
   e.preventDefault();
+  if (!e.target.dataset.log) { e.target.querySelector('input').blur(); return; } // looking for words: it is done while typing
   const id = e.target.dataset.log, input = e.target.querySelector('input'), p = b.plans.find(p => p.id === id), page = +input.value.trim();
   if (!Number.isInteger(page) || page < 1 || page > 99999 || (p.log.last && page > p.log.last)) { toast(p.log.last ? `1부터 ${p.log.last} 사이의 숫자로 적어 주세요.` : '숫자로 적어 주세요.'); return; }
   input.value = '';
@@ -664,8 +852,31 @@ $('main').addEventListener('submit', e => {
   change({ kind: 'page', id, value: String(page) });
   toast(`${page}${p.unit}까지 적었어요`);
 });
-addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
-addEventListener('hashchange', () => { shut(); draw(true); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && $('big')) history.back(); else if (e.key === 'Escape') shut(); });
+addEventListener('popstate', e => { if (!e.state?.big) shutBig(); });
+const tops = new Map(); // how far down each screen of notes was, to come back to
+$('main').addEventListener('scroll', () => { if (view() === screen_) tops.set(screen_, $('main').scrollTop); }, { passive: true });
+let screen_ = view();
+// Each screen knows how many were opened before it here, so that the way back never leaves the page.
+let depth = 0;
+addEventListener('hashchange', () => {
+  shut();
+  shutBig();
+  const was = screen_, v = screen_ = view(), m = $('main');
+  const back = history.state?.depth != null;
+  depth = back ? history.state.depth : depth + 1;
+  if (!back) history.replaceState({ depth }, '');
+  if (!v.startsWith('note-')) covered = null;
+  draw(true);
+  if (back && was.startsWith('note')) m.scrollTop = tops.get(v) ?? 0;
+  if (lookFor) { lookFor = false; $('words')?.focus(); }
+  if (v.startsWith('note-') && aim) {
+    const low = aim.toLowerCase(), e = [...m.querySelectorAll('.note>*:not(.tb),.note td,.note th')].find(x => x.textContent.toLowerCase().includes(low));
+    e?.classList.add('aim');
+    e?.scrollIntoView({ block: 'center' });
+  }
+  aim = null;
+});
 
 function look() {
   if (document.hidden) return;
@@ -680,7 +891,11 @@ addEventListener('offline', mark);
 setInterval(look, 60000);
 
 comeBack();
+depth = history.state?.depth ?? 0;
+history.replaceState({ depth }, '');
+screen_ = view();
 fitWidth();
+if (noteTag) shelf.get('notes.json').then(r => r?.json()).then(n => { if (n && !notes) { notes = n; draw(); } else if (!n) noteTag = null; }).catch(() => { noteTag = null; });
 draw(true);
 if (said) toast(said);
 if (!(keep.get('linked') && renew())) sync();
